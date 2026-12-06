@@ -34,7 +34,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
                custom_routing_path: str = '', custom_assignment_path: str = '',
                custom_idle_path: str = '', custom_routing_cost_path: str = '',
                vehicle_spec: VehicleSpec = None,
-               handling: bool = False,
+               handling: bool = True,
                viz: bool = False, strict: bool = False,
                verbose: bool = True) -> dict:
     """Run FromTo demand headlessly with AMHSExecutor (blocking engine).

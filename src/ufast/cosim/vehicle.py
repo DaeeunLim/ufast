@@ -33,8 +33,8 @@ class VehicleSpec:
     decel_mm_s2: float = 3500.0       # deceleration
     line_speed_mm_s: float = 5000.0   # speed limit on straight links
     curve_speed_mm_s: float = 1000.0  # speed limit on curved links
-    # OHT load / unload handling time, uniform [min, max] seconds each. Used only
-    # when handling time is switched on (--handling on).
+    # OHT load / unload handling time, uniform [min, max] seconds each. Used unless
+    # handling time is switched off (--handling off).
     load_time_min_s: float = 10.0
     load_time_max_s: float = 25.0
     unload_time_min_s: float = 10.0
@@ -152,7 +152,7 @@ def add_vehicle_args(parser) -> None:
                    help='speed limit on straight links [m/s]')
     g.add_argument('--curve-speed', type=float, default=None, metavar='M_S',
                    help='speed limit on curved links [m/s]')
-    g.add_argument('--handling', choices=['off', 'on'], default='off',
+    g.add_argument('--handling', choices=['off', 'on'], default='on',
                    help='OHT load/unload handling time: each delivery adds a load '
                         'and an unload time drawn from uniform ranges, spent in the '
                         'pickup and destination sections')

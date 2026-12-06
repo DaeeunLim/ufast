@@ -1,5 +1,5 @@
 {
-  "_comment": "Default OHT vehicle specification used by ufast-run and ufast-fromto. Units: mm, mm/s, mm/s^2. Values = SMAT2022 OHTV0 (dataset/SMAT2022/VehicleType.csv) plus the rail speed limits and the OHT load/unload handling time ranges [s] (used with --handling on). Override per run with --vehicle-spec PATH or the --oht-*/--line-speed/--curve-speed flags.",
+  "_comment": "Default OHT vehicle specification used by ufast-run and ufast-fromto. Units: mm, mm/s, mm/s^2. Values = SMAT2022 OHTV0 (dataset/SMAT2022/VehicleType.csv) plus the rail speed limits and the OHT load/unload handling time ranges [s] (used unless --handling off). Override per run with --vehicle-spec PATH or the --oht-*/--line-speed/--curve-speed flags.",
   "length_mm": 784,
   "headway_mm": 125,
   "max_speed_mm_s": 5000,
