@@ -59,7 +59,7 @@ def _chain_executor(congestion_model):
              for i in range(7)]
     rm = SimpleNamespace(network=SimpleNamespace(links=links),
                          pathfinder=_ChainPathfinder())
-    kin = SimpleNamespace(path_time=lambda edges: sum(d / v for d, v in edges))
+    kin = SimpleNamespace(edge_times=lambda edges: [d / v for d, v in edges])
     ex = AMHSExecutor(rm, kin, num_oht=1, oht_start_nodes=['N0'],
                       bridge=_ChainBridge(), dispatch_strategy='fifo',
                       congestion_model=congestion_model)

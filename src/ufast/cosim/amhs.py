@@ -418,12 +418,27 @@ class AMHSExecutor:
         - section_durations[i] : sum of node-edge free-flow times while the OHT stays in
           that section (until just before entering the next section). The last item is
           the time inside the last section up to the arrival node.
+
+        The edge times come from one continuous speed profile over the whole node_path
+        (rest at both ends), so the durations add up to the free-flow time of the route.
         """
         if not node_path:
             return [], []
 
         get_sec = self.bridge.get_section_for_node
         node_secs: List[Optional[int]] = [get_sec(n) for n in node_path]
+
+        # Edge times of the whole route, from one profile. A pair with no rail link
+        # (should not happen on a pathfinder route) takes 0 s and splits the profile.
+        edge_t: List[float] = [0.0] * (len(node_path) - 1)
+        run: List[int] = []
+        for i in range(len(node_path) - 1):
+            if (node_path[i], node_path[i + 1]) in self._edge:
+                run.append(i)
+                continue
+            self._fill_edge_times(node_path, run, edge_t)
+            run = []
+        self._fill_edge_times(node_path, run, edge_t)
 
         # Accumulate time while looking for each transition point.
         section_path: List[int] = []
@@ -436,9 +451,7 @@ class AMHSExecutor:
 
         # walk edge by edge between nodes
         for i in range(len(node_path) - 1):
-            a, b = node_path[i], node_path[i + 1]
-            e = self._edge.get((a, b))
-            t = self.kin.path_time([e]) if e is not None else 0.0
+            t = edge_t[i]
             next_sec = node_secs[i + 1]
 
             # if next_sec equals cur_sec it is movement inside the same section — just accumulate
@@ -457,6 +470,16 @@ class AMHSExecutor:
 
         section_durations.append(accum_time)
         return section_path, section_durations
+
+    def _fill_edge_times(self, node_path: List[str], run: List[int],
+                         edge_t: List[float]):
+        """Time the consecutive edges node_path[run[0]] … node_path[run[-1] + 1] as one profile."""
+        if not run:
+            return
+        times = self.kin.edge_times(
+            [self._edge[(node_path[i], node_path[i + 1])] for i in run])
+        for i, t in zip(run, times):
+            edge_t[i] = t
 
     def _route(self, a: str, b: str) -> Tuple[List[str], List[int], List[float]]:
         """(node_path, section_path, section_durations). Cached."""
