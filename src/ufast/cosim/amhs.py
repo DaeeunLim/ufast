@@ -494,16 +494,13 @@ class AMHSExecutor:
         if r is not None:
             return r
 
-        from_sec = self.bridge.get_section_for_node(a)
-        to_sec = self.bridge.get_section_for_node(b)
-
-        if from_sec is not None and to_sec is not None and from_sec != to_sec:
-            # Section-level routing — U-FAST novelty.
-            _sec_path, _cost, node_path = self.bridge.estimate_section_route_cost(
-                from_sec, to_sec, context="AMHS_ROUTE",
-            )
-        else:
-            node_path, _ = self.rm.pathfinder.path_search(a, b)
+        # Node-to-node shortest path from a to b; the section sequence and the
+        # per-section times are derived from it. (Routing between section endpoints
+        # dropped the partial sections from a to its section exit and from the
+        # destination section entry to b.) cost_search uses the C Dijkstra engine
+        # when available — the same search the section-level routing ran.
+        found = self.rm.pathfinder.cost_search(a, [b], context="AMHS_ROUTE")
+        node_path = found.get(b, (0.0, 0.0, []))[2]
 
         if not node_path or len(node_path) < 2:
             r = ([], [], [])
