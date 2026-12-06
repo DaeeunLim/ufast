@@ -59,8 +59,8 @@ class UFastInstance(FileInstance):
         # destination, but production dispatching lets any machine of the family
         # process it. When relocate_move is on and the dispatched machine sits at a
         # different node, the machine is held, an OHT moves the lot there, and
-        # processing starts on arrival. Off: the lot is processed where it is (the
-        # move takes no time and the lot keeps its node).
+        # processing starts on arrival. Off: the move takes no time, but the lot is
+        # placed at the processing machine, so its next transport starts there.
         self.relocate_move = relocate_move
         self.relocate_transport_count = 0
         self.relocate_transport_time = 0.0
@@ -323,9 +323,15 @@ class UFastInstance(FileInstance):
         super().reserve_machine_lot(lots, machine)
 
     def dispatch(self, machine, lots):
-        if not self.relocate_move or self._starting_held:
+        if self._starting_held:
             return super().dispatch(machine, lots)
         dest = self.machine_node(machine)
+        if not self.relocate_move:
+            # instantaneous move: the lot is now at the processing machine
+            if dest is not None:
+                for lot in lots:
+                    lot.current_node = dest
+            return super().dispatch(machine, lots)
         movers = [lot for lot in lots
                   if dest is not None and getattr(lot, "current_node", None)
                   and lot.current_node != dest]
