@@ -1,9 +1,18 @@
 """
 kinematics.py — OHT acceleration/deceleration kinematics travel-time model.
 
-Every edge has a length and a speed limit, and the vehicle has a maximum speed, an
-acceleration and a deceleration (the same vehicle and edge parameters as the
-SMAT2022 dataset). A path starts and ends at rest (speed 0).
+Reimplements the edge transport-time model of LogiFabSim (Rank & Betker, IFAC 2025;
+calculate_edge_travel_time): every edge has a length and a speed limit, and the
+vehicle has a maximum speed, an acceleration and a deceleration. A path starts and
+ends at rest (speed 0).
+
+Corrections to the original formula:
+  - In the triangular case (edge too short to reach the speed limit) the original
+    computes the deceleration time as (v_end − v_peak)/d, which is negative: a 5 m
+    link from rest to rest takes 0.76 s instead of 2.80 s. Here it is (v_peak − v_end)/d.
+  - The original enters every edge at that edge's speed limit, whether or not the
+    vehicle can reach it there. Here the speeds at the nodes are made reachable, and
+    a route is timed as one continuous profile (below).
 
 Speed profile (time-optimal, bang-bang):
   - On edge i the vehicle may not exceed L_i = min(max_speed, speed_limit_i).
