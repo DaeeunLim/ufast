@@ -115,6 +115,9 @@ def collect_results(instance, amhs, meta: Dict[str, Any]) -> Dict[str, Any]:
         'static_transport_time_s': round(getattr(instance, 'static_transport_time', 0.0), 2),
         'skipped_transport': getattr(instance, 'skipped_transport', 0),
         'same_node_transport': getattr(instance, 'same_node_transport', 0),
+        'relocate_transport_count': getattr(instance, 'relocate_transport_count', 0),
+        'relocate_transport_time_s': round(
+            getattr(instance, 'relocate_transport_time', 0.0), 2),
         'reserved_transport': getattr(instance, 'reserved_transport', 0),
         'preassigned_machine': getattr(instance, 'preassigned_machine', 0),
         'by_lot_type': {k: _aggregate(v) for k, v in sorted(by_lot.items())},

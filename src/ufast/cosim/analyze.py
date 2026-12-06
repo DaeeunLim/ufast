@@ -67,6 +67,10 @@ def _run_summary(results: Dict[str, Any]):
           f"AMHS transports {p.get('transport_count', 0)} / "
           f"static {p.get('static_transport_count', 0)} "
           f"(skip {p.get('skipped_transport', 0)})")
+    if p.get('relocate_transport_count', 0):
+        n = p['relocate_transport_count']
+        print(f"  relocation moves {n} | avg "
+              f"{p.get('relocate_transport_time_s', 0.0) / n:.1f}s (incl. OHT wait)")
 
     equipment = results.get('equipment', {})
     if equipment:

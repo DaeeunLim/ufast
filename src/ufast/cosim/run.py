@@ -87,6 +87,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               static_warmup_days: float = 0.0,
               amhs_settling_days: float = 0.0,
               handling: bool = False,
+              relocate_move: bool = False,
               strict: bool = False):
     run_id = new_result_run_id()
     Randomizer().random.seed(seed)
@@ -179,6 +180,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     print(f"[U-FAST] OHT handling time: " + (
         f"load U{vehicle_spec.load_time_s} s, unload U{vehicle_spec.unload_time_s} s"
         if handling else "off"))
+    print(f"[U-FAST] Relocation move: {'on' if relocate_move else 'off'}")
     print(f"[U-FAST] Routing model: {routing_model}")
     if warmup_policy.measurement_start_s:
         print(f"[U-FAST] Warm-up: static {warmup_policy.static_warmup_days}d, "
@@ -202,7 +204,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     instance = UFastInstance(files, run_to, True, plugins, rm, amhs,
                             machine_equipment=machine_equipment,
                             machine_selection=machine_selection,
-                            warmup_policy=warmup_policy)
+                            warmup_policy=warmup_policy,
+                            relocate_move=relocate_move)
     # Schedule the first idle reposition tick (no-op when idle_positioning='off').
     amhs.schedule_first_reposition(0.0)
     disp = dispatcher_map[dispatcher]
@@ -246,6 +249,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         'routing_model': routing_model,
         'machine_selection': machine_selection,
         'handling': 'on' if handling else 'off',
+        'relocate_move': 'on' if relocate_move else 'off',
         'custom_strategies': custom_used,
         **warmup_policy.as_meta(),
         'vehicle': vehicle_spec.as_meta(),
@@ -349,6 +353,10 @@ def _build_arg_parser():
     g.add_argument('--machine-selection', choices=('exact', 'nearest'),
                    default='exact',
                    help='machine-to-equipment resolution for transport targets')
+    g.add_argument('--relocate-move', choices=('off', 'on'), default='off',
+                   help='when a family machine at another node takes a delivered '
+                        'lot, hold the machine and move the lot there by OHT '
+                        'before processing (off: the move takes no time)')
 
     g = p.add_argument_group('custom strategies (.py / .pkl plugin files; a bare '
                              'file name is also looked up in strategies/)')
@@ -399,6 +407,7 @@ def _run_cli(a):
               static_warmup_days=a.static_warmup_days,
               amhs_settling_days=a.amhs_settling_days,
               handling=(a.handling == 'on'),
+              relocate_move=(a.relocate_move == 'on'),
               strict=a.strict)
 
 

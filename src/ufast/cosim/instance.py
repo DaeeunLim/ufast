@@ -29,7 +29,7 @@ class UFastInstance(FileInstance):
 
     def __init__(self, files, run_to, lot_for_machine, plugins, route_manager, amhs,
                  machine_equipment=None, machine_selection='exact',
-                 warmup_policy=None):
+                 warmup_policy=None, relocate_move=False):
         # FileInstance.__init__ calls next_step(), which can call
         # _lot_ready_for_step().  Prepare the AMHS seam before super().
         self.rm = route_manager
@@ -55,6 +55,16 @@ class UFastInstance(FileInstance):
         # Machine selection mode: 'exact' = exact route (Dijkstra) per candidate, 'nearest' =
         # rough Euclidean distance only (for destination choice, skips Dijkstra → perf #3).
         self.machine_selection = machine_selection
+        # Relocation move: a lot is transported to the machine chosen as its
+        # destination, but production dispatching lets any machine of the family
+        # process it. When relocate_move is on and the dispatched machine sits at a
+        # different node, the machine is held, an OHT moves the lot there, and
+        # processing starts on arrival. Off: the lot is processed where it is (the
+        # move takes no time and the lot keeps its node).
+        self.relocate_move = relocate_move
+        self.relocate_transport_count = 0
+        self.relocate_transport_time = 0.0
+        self._starting_held = False
 
         super().__init__(files, run_to, lot_for_machine, plugins,
                          machine_equipment=machine_equipment)
@@ -298,6 +308,59 @@ class UFastInstance(FileInstance):
         lot.last_transit_end = deliver_time
         lot.free_since = deliver_time
         self.dm.free_up_lots(self, lot)
+
+    def reserve_machine_lot(self, lots, machine):
+        if self._starting_held:
+            return   # already reserved when the relocation move started
+        super().reserve_machine_lot(lots, machine)
+
+    def dispatch(self, machine, lots):
+        if not self.relocate_move or self._starting_held:
+            return super().dispatch(machine, lots)
+        dest = self.machine_node(machine)
+        movers = [lot for lot in lots
+                  if dest is not None and getattr(lot, "current_node", None)
+                  and lot.current_node != dest]
+        if not movers:
+            return super().dispatch(machine, lots)
+        if self.warmup_policy.use_static_transport(self.current_time):
+            # static warm-up has no AMHS — the move is instantaneous
+            for lot in movers:
+                lot.current_node = dest
+            return super().dispatch(machine, lots)
+
+        # Hold the machine and the lots (no one else can take them), move the lots.
+        self.reserve_machine_lot(lots, machine)
+        hold = {'left': len(movers)}
+        start = self.current_time
+        for lot in movers:
+            self.relocate_transport_count += 1
+            self.amhs.request_transport(
+                lot, lot.current_node, dest, start,
+                lambda dt, dur, l=lot: self._on_relocated(
+                    l, dest, start, dt, dur, machine, lots, hold),
+            )
+        return None
+
+    def _on_relocated(self, lot, dest, start, deliver_time, transport_dur,
+                      machine, lots, hold):
+        lot.current_node = dest
+        lot.transport_time += transport_dur
+        lot.last_transit_start = start
+        lot.last_transit_end = deliver_time
+        move = deliver_time - start           # incl. waiting for an OHT
+        self.relocate_transport_time += move
+        # the move is transport, not queue waiting: shift free_since past it
+        lot.free_since = (lot.free_since if lot.free_since is not None else start) + move
+        hold['left'] -= 1
+        if hold['left'] > 0:
+            return
+        # all lots are at the machine — start processing now
+        self._starting_held = True
+        try:
+            self.dispatch(machine, lots)
+        finally:
+            self._starting_held = False
 
     def _on_delivered(self, lot, dest, deliver_time, transport_dur):
         lot.current_node = dest
