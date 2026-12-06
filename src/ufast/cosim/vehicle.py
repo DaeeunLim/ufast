@@ -33,7 +33,21 @@ class VehicleSpec:
     decel_mm_s2: float = 3500.0       # deceleration
     line_speed_mm_s: float = 5000.0   # speed limit on straight links
     curve_speed_mm_s: float = 1000.0  # speed limit on curved links
+    # OHT load / unload handling time, uniform [min, max] seconds each. Used only
+    # when handling time is switched on (--handling on).
+    load_time_min_s: float = 10.0
+    load_time_max_s: float = 25.0
+    unload_time_min_s: float = 10.0
+    unload_time_max_s: float = 25.0
     source: str = 'built-in'
+
+    @property
+    def load_time_s(self):
+        return (self.load_time_min_s, self.load_time_max_s)
+
+    @property
+    def unload_time_s(self):
+        return (self.unload_time_min_s, self.unload_time_max_s)
 
     @property
     def footprint_mm(self) -> float:
@@ -61,7 +75,11 @@ class VehicleSpec:
 
 
 _FIELDS = ('length_mm', 'headway_mm', 'max_speed_mm_s', 'accel_mm_s2',
-           'decel_mm_s2', 'line_speed_mm_s', 'curve_speed_mm_s')
+           'decel_mm_s2', 'line_speed_mm_s', 'curve_speed_mm_s',
+           'load_time_min_s', 'load_time_max_s',
+           'unload_time_min_s', 'unload_time_max_s')
+# JSON range keys: "load_time_s": [min, max] → load_time_min_s / load_time_max_s
+_RANGE_KEYS = ('load_time_s', 'unload_time_s')
 
 
 def _num(s) -> float:
@@ -71,7 +89,14 @@ def _num(s) -> float:
 def _read_json(path: str) -> Dict[str, float]:
     with open(path, encoding='utf-8') as f:
         raw = json.load(f)
-    return {k: _num(raw[k]) for k in _FIELDS if k in raw}
+    out = {k: _num(raw[k]) for k in _FIELDS if k in raw}
+    for key in _RANGE_KEYS:
+        if key in raw:
+            lo, hi = raw[key]
+            base = key[:-len('_s')]
+            out[f'{base}_min_s'] = _num(lo)
+            out[f'{base}_max_s'] = _num(hi)
+    return out
 
 
 def _read_smat2022_csv(path: str) -> Dict[str, float]:
@@ -127,6 +152,16 @@ def add_vehicle_args(parser) -> None:
                    help='speed limit on straight links [m/s]')
     g.add_argument('--curve-speed', type=float, default=None, metavar='M_S',
                    help='speed limit on curved links [m/s]')
+    g.add_argument('--handling', choices=['off', 'on'], default='off',
+                   help='OHT load/unload handling time: each delivery adds a load '
+                        'and an unload time drawn from uniform ranges, spent in the '
+                        'pickup and destination sections')
+    g.add_argument('--load-time', type=float, nargs=2, default=None,
+                   metavar=('MIN_S', 'MAX_S'),
+                   help='load handling time range [s] (default from the spec: 10 25)')
+    g.add_argument('--unload-time', type=float, nargs=2, default=None,
+                   metavar=('MIN_S', 'MAX_S'),
+                   help='unload handling time range [s] (default from the spec: 10 25)')
 
 
 def spec_from_args(args) -> VehicleSpec:
@@ -141,4 +176,8 @@ def spec_from_args(args) -> VehicleSpec:
         'line_speed_mm_s': m(getattr(args, 'line_speed', None)),
         'curve_speed_mm_s': m(getattr(args, 'curve_speed', None)),
     }
+    for flag in ('load_time', 'unload_time'):
+        rng = getattr(args, flag, None)
+        if rng is not None:
+            overrides[f'{flag}_min_s'], overrides[f'{flag}_max_s'] = rng
     return load_vehicle_spec(getattr(args, 'vehicle_spec', None), overrides)

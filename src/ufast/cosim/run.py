@@ -86,6 +86,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               machine_selection: str = 'exact',
               static_warmup_days: float = 0.0,
               amhs_settling_days: float = 0.0,
+              handling: bool = False,
               strict: bool = False):
     run_id = new_result_run_id()
     Randomizer().random.seed(seed)
@@ -160,6 +161,9 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
                         line_speed_mm_s=vehicle_spec.line_speed_mm_s,
                         curve_speed_mm_s=vehicle_spec.curve_speed_mm_s)
     amhs.measurement_start_time = warmup_policy.measurement_start_s
+    if handling:
+        amhs.set_handling_time(vehicle_spec.load_time_s,
+                               vehicle_spec.unload_time_s, seed=seed)
     print(f"[U-FAST] rail: nodes {len(nodes)} / links {rm.network.link_count} / "
           f"family {len(rm.network.eq_to_node)} / sections {len(bridge.section_to_nodes)}")
     print(f"[U-FAST] vehicle: {vehicle_spec.describe()}")
@@ -172,6 +176,9 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     else:
         print(f"[U-FAST] congestion model: {congestion_model} (α={congestion_alpha})")
     print(f"[U-FAST] Idle positioning: {idle_positioning}")
+    print(f"[U-FAST] OHT handling time: " + (
+        f"load U{vehicle_spec.load_time_s} s, unload U{vehicle_spec.unload_time_s} s"
+        if handling else "off"))
     print(f"[U-FAST] Routing model: {routing_model}")
     if warmup_policy.measurement_start_s:
         print(f"[U-FAST] Warm-up: static {warmup_policy.static_warmup_days}d, "
@@ -238,6 +245,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         'idle_positioning': idle_positioning,
         'routing_model': routing_model,
         'machine_selection': machine_selection,
+        'handling': 'on' if handling else 'off',
         'custom_strategies': custom_used,
         **warmup_policy.as_meta(),
         'vehicle': vehicle_spec.as_meta(),
@@ -390,6 +398,7 @@ def _run_cli(a):
               machine_selection=a.machine_selection,
               static_warmup_days=a.static_warmup_days,
               amhs_settling_days=a.amhs_settling_days,
+              handling=(a.handling == 'on'),
               strict=a.strict)
 
 

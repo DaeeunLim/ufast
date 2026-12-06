@@ -144,6 +144,9 @@ def _amhs_kpis(amhs, current_time: float) -> Dict[str, Any]:
                                if amhs.total_jobs else 0.0),
         'avg_loaded_travel_s': (round(getattr(amhs, 'total_loaded_time', 0.0) / amhs.total_jobs, 2)
                                 if amhs.total_jobs else 0.0),
+        # OHT load + unload handling time per transport (0 when handling time is off)
+        'avg_handling_s': (round(getattr(amhs, 'total_handling_time', 0.0) / amhs.total_jobs, 2)
+                           if amhs.total_jobs else 0.0),
         'avg_delivery_s': (round(
             (amhs.total_wait_for_oht + amhs.total_transport_time) / amhs.total_jobs, 2)
                            if amhs.total_jobs else 0.0),

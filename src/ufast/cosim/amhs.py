@@ -37,6 +37,7 @@ Event-queue flow (per transport):
   → ArriveEvent(dest_section) at t_d  — on_deliver callback, OHT idle
 """
 from __future__ import annotations
+import random
 from collections import deque, defaultdict
 from typing import Callable, Deque, Dict, List, Optional, Set, Tuple
 
@@ -116,6 +117,10 @@ class TransportJob:
         # trajectory compatibility — the two legs' node_paths, kept separate since the atomic era
         self.empty_path: List[str] = []
         self.loaded_path: List[str] = []
+        # OHT load/unload handling time [s] (0 when handling time is off) and the
+        # extra dwell it adds to section_path indices (pickup / destination section)
+        self.handling_t = 0.0
+        self.section_extra: Dict[int, float] = {}
 
 
 class SectionEnterEvent:
@@ -384,10 +389,26 @@ class AMHSExecutor:
         self.custom_idle = None
         self.custom_routing = None
 
+        # OHT load/unload handling time — off unless set_handling_time() is called.
+        # Each delivery draws a load and an unload time from uniform ranges [s]; they
+        # extend the dwell in the pickup and destination sections (not scaled by
+        # congestion). A separate random stream keeps the production samples unchanged.
+        self.load_time_s: Optional[Tuple[float, float]] = None
+        self.unload_time_s: Optional[Tuple[float, float]] = None
+        self._handling_rng = random.Random(0)
+        self.total_handling_time = 0.0
+
         # Adjacency graph + first reposition tick — scheduling is possible once instance is injected.
         # (instance is still None here — deferred until request_transport is first called.)
         if self.idle_positioning != 'off':
             self._build_adjacency()
+
+    def set_handling_time(self, load_time_s: Tuple[float, float],
+                          unload_time_s: Tuple[float, float], seed: int = 0):
+        """Turn on OHT load/unload handling time: uniform(lo, hi) seconds each."""
+        self.load_time_s = (float(load_time_s[0]), float(load_time_s[1]))
+        self.unload_time_s = (float(unload_time_s[0]), float(unload_time_s[1]))
+        self._handling_rng = random.Random(seed)
 
     def _update_busy_time(self, now: float):
         dt = now - self.last_event_time
@@ -655,6 +676,15 @@ class AMHSExecutor:
         job.empty_t = sum(merged_durs[: pickup_idx + 1])
         job.loaded_t = sum(merged_durs[pickup_idx + 1:])
         job.free_flow = sum(merged_durs)
+        # OHT load/unload handling — dwell in the pickup and destination sections
+        if self.load_time_s is not None and job.lot is not None:
+            load = self._handling_rng.uniform(*self.load_time_s)
+            unload = self._handling_rng.uniform(*self.unload_time_s)
+            last_idx = len(merged_secs) - 1
+            job.section_extra = {pickup_idx: load}
+            job.section_extra[last_idx] = job.section_extra.get(last_idx, 0.0) + unload
+            job.handling_t = load + unload
+            job.free_flow += job.handling_t
 
         # The OHT is considered to be in section_path[0] already (it stayed there while idle).
         # Keep the convention that idle OHTs are not counted in the section occupancy —
@@ -673,7 +703,7 @@ class AMHSExecutor:
             job.empty_actual += first_dur
         else:
             job.loaded_actual += first_dur
-        next_t = now + first_dur
+        next_t = now + first_dur + job.section_extra.get(0, 0.0)
 
         # schedule the first transition — with a single-section path, arrive directly
         if len(merged_secs) == 1:
@@ -802,7 +832,7 @@ class AMHSExecutor:
         else:
             job.loaded_actual += actual_dur
 
-        next_t = t + actual_dur
+        next_t = t + actual_dur + job.section_extra.get(next_idx, 0.0)
         last_idx = len(job.section_path) - 1
         if next_idx == last_idx:
             self.instance.add_event(ArriveEvent(next_t, self, oht, job))
@@ -823,6 +853,7 @@ class AMHSExecutor:
             self.total_jobs += 1
             self.total_transport_time += job.dur
             self.total_free_flow += job.free_flow
+            self.total_handling_time += job.handling_t
             self.total_wait_for_oht += job.wait
             self.delivery_samples.append(job.wait + job.dur)
             self.transport_samples.append(job.dur)

@@ -119,6 +119,8 @@ def _amhs_summary(results: Dict[str, Any]):
     print(f"  avg transport time   : {a['avg_transport_s']:.1f} s   (with congestion)")
     print(f"  avg empty / loaded   : {a.get('avg_empty_travel_s', 0):.1f} / "
           f"{a.get('avg_loaded_travel_s', 0):.1f} s")
+    if a.get('avg_handling_s', 0):
+        print(f"  avg load+unload      : {a['avg_handling_s']:.1f} s")
     print(f"  avg delivery         : {a.get('avg_delivery_s', 0):.1f} s   "
           f"(request → delivery)")
     print(f"  avg congestion factor: {a['avg_congestion_factor']:.3f}   (α={a.get('congestion_alpha')})")

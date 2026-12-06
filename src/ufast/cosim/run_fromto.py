@@ -34,6 +34,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
                custom_routing_path: str = '', custom_assignment_path: str = '',
                custom_idle_path: str = '', custom_routing_cost_path: str = '',
                vehicle_spec: VehicleSpec = None,
+               handling: bool = False,
                viz: bool = False, strict: bool = False,
                verbose: bool = True) -> dict:
     """Run FromTo demand headlessly with AMHSExecutor (blocking engine).
@@ -83,7 +84,13 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         record_trajectory=viz, oht_footprint_mm=vehicle_spec.footprint_mm,
         line_speed_mm_s=vehicle_spec.line_speed_mm_s,
         curve_speed_mm_s=vehicle_spec.curve_speed_mm_s)
+    if handling:
+        amhs.set_handling_time(vehicle_spec.load_time_s,
+                               vehicle_spec.unload_time_s, seed=seed)
     log(f"[fromto] vehicle: {vehicle_spec.describe()}")
+    log(f"[fromto] OHT handling time: " + (
+        f"load U{vehicle_spec.load_time_s} s, unload U{vehicle_spec.unload_time_s} s"
+        if handling else "off"))
     log(f"[fromto] AMHS dispatch strategy: {amhs_strategy}")
     if congestion_model == 'queue':
         caps = amhs.section_capacity.values()
@@ -127,6 +134,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         'alpha': congestion_alpha,
         'idle_positioning': idle_positioning,
         'routing_model': routing_model,
+        'handling': 'on' if handling else 'off',
         'custom_strategies': custom_used,
         'vehicle': vehicle_spec.as_meta(),
         'wall_time_s': round(elapsed, 2),
@@ -246,7 +254,8 @@ def main():
                    custom_assignment_path=a.custom_assignment,
                    custom_idle_path=a.custom_idle,
                    custom_routing_cost_path=a.custom_routing_cost,
-                   vehicle_spec=spec_from_args(a), viz=a.viz, strict=a.strict)
+                   vehicle_spec=spec_from_args(a),
+                   handling=(a.handling == 'on'), viz=a.viz, strict=a.strict)
     except ConsistencyError as e:
         sys.exit(f"[fromto] ❌ --strict: {e}")
 

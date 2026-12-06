@@ -126,3 +126,26 @@ def test_case1_no_instant_delivery_between_different_nodes():
     assert len(moved) > 100
     assert [j for j in moved if j.dur <= 0.0 or j.free_flow <= 0.0] == []
     assert all(j.dur >= j.free_flow - 1e-9 for j in moved)
+
+
+def test_handling_time_extends_pickup_and_destination_dwell():
+    ex = _chain_executor('queue')
+    ex.set_handling_time((10.0, 10.0), (20.0, 20.0), seed=0)
+    delivered = []
+    ex.request_transport(object(), 'N3', 'N7', 0.0,
+                         lambda t, dur: delivered.append((t, dur)))
+    job = ex.instance._events[0][2].job
+    assert job.section_extra == {1: 10.0, 3: 20.0}
+    assert job.handling_t == 30.0 and job.free_flow == 37.0
+    ex.instance.pop_until(100.0)
+    assert delivered == [(37.0, 37.0)]
+    # travel statistics stay travel only; handling is counted on its own
+    assert job.empty_actual + job.loaded_actual == 7.0
+    assert ex.total_handling_time == 30.0
+
+
+def test_handling_time_is_off_by_default():
+    ex = _chain_executor('off')
+    ex.request_transport(object(), 'N3', 'N7', 0.0, lambda t, dur: None)
+    job = ex.instance._events[0][2].job
+    assert job.handling_t == 0.0 and job.section_extra == {}
