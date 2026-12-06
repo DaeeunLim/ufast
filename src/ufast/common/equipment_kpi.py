@@ -27,6 +27,17 @@ def open_starvation(machine, process_end_s: float) -> None:
 def close_starvation(machine, next_lot_time_s: float, lots=None) -> None:
     """Close starvation when the next lot becomes available for dispatch.
 
+    Definition: a starvation interval runs from the end of processing on a machine
+    to the start of its next processing, and counts only if it is longer than 0 s.
+    It is 0 s when a lot the machine may take is already waiting in the family
+    queue at the moment it finishes; such intervals are not recorded (they would
+    inflate the count and pull the mean down). With --relocate-move on, an interval
+    can still be 0 s: when the waiting lot already sits at the machine's own node
+    no move is needed, whereas a lot at another node makes its move time part of
+    the interval (attributed to transport). Time in which lots were waiting but the
+    dispatch rules did not give one to this machine (min-run, batch size, another
+    machine took it) stays in the interval.
+
     Interval tuple: (start_s, end_s, transport_s).  transport_s is the overlap
     between the starvation interval and the transport window
     (last_transit_start~end) of the lot that closed it — "starvation that would
@@ -38,6 +49,10 @@ def close_starvation(machine, next_lot_time_s: float, lots=None) -> None:
         return
     start_s = float(start_s)
     end_s = max(start_s, float(next_lot_time_s))
+    machine.starvation_open_since = None
+    if end_s <= start_s:
+        # a lot was already waiting when the machine finished — no starvation
+        return
     transport_s = 0.0
     if lots and end_s > start_s:
         # For a batch dispatch the latest-ready lot determines the time — use that lot.
@@ -47,7 +62,6 @@ def close_starvation(machine, next_lot_time_s: float, lots=None) -> None:
         if ts is not None and te is not None:
             transport_s = max(0.0, min(end_s, float(te)) - max(start_s, float(ts)))
     machine.starvation_intervals.append((start_s, end_s, transport_s))
-    machine.starvation_open_since = None
 
 
 def _overlap(interval: tuple[float, float], start_s: float, end_s: float) -> float:
@@ -108,6 +122,8 @@ def collect_equipment_kpis(instance) -> dict[str, Any]:
             for interval in getattr(machine, "starvation_intervals", []):
                 if measurement_start_s <= interval[1] <= measurement_end_s:
                     clipped = _overlap(interval, measurement_start_s, measurement_end_s)
+                    if clipped <= 0:
+                        continue
                     starvation.append(clipped)
                     # The transport-attributed part sits at the tail of the interval
                     # (delivery time = close), so min() preserves it exactly even if the

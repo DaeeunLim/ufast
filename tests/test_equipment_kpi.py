@@ -48,6 +48,20 @@ class EquipmentKpiTests(unittest.TestCase):
         self.assertEqual(result["total_starvation_s"], 30.0)
         self.assertEqual(result["avg_starvation_s"], 30.0)
 
+    def test_machine_finishing_with_a_lot_waiting_is_not_starved(self):
+        open_starvation(self.machine, 150.0)
+        close_starvation(self.machine, 150.0)
+        open_starvation(self.machine, 160.0)
+        close_starvation(self.machine, 190.0)
+        self.instance.current_time = 200.0
+
+        result = collect_equipment_kpis(self.instance)
+
+        self.assertEqual(self.machine.starvation_intervals, [(160.0, 190.0, 0.0)])
+        self.assertIsNone(self.machine.starvation_open_since)
+        self.assertEqual(result["starvation_count"], 1)
+        self.assertEqual(result["avg_starvation_s"], 30.0)
+
     def test_starvation_transport_attribution_uses_binding_lot_transit_window(self):
         # Starvation [120, 160); the lot that closed it was ordered for transport at 130 -> delivered at 160.
         # The 30s overlap with the transit window is transport-blocked, the remaining 10s is upstream.
