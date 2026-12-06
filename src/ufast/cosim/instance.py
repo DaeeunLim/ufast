@@ -149,6 +149,10 @@ class UFastInstance(FileInstance):
             self._preselect_exact_candidates, candidates, key=rough_key)
         return min(short, key=exact_key)
 
+    def _rough_speed_mm_s(self):
+        speed = getattr(getattr(self.amhs, "kin", None), "max_speed", None)
+        return float(speed) if speed else 5000.0
+
     def _candidate_machines(self, lot):
         machines = []
         di = lot.actual_step.order
@@ -225,9 +229,13 @@ class UFastInstance(FileInstance):
                 avails[machine.idx] = a
             return a
 
+        # Straight-line distance [mm] → a transport-time estimate [s] at the
+        # vehicle's top speed, so it can be added to the waiting and setup seconds.
+        speed = self._rough_speed_mm_s()
+
         def rough_busy(machine):
             setup = setups[machine.idx]
-            transport = dists[machine.idx]
+            transport = dists[machine.idx] / speed
             wait = _avail(machine) - self.current_time
             return (wait + setup + transport, setup, transport, machine.idx)
 
