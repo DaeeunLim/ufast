@@ -44,6 +44,7 @@ class CosimSmokeTests(unittest.TestCase):
                 viz=False,
                 amhs_strategy="nearest",
                 congestion_model="off",
+                relocate_move=False,  # initial WIP dispatches would start moves at t=0
             )
 
         output = out.getvalue()

@@ -87,7 +87,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               static_warmup_days: float = 0.0,
               amhs_settling_days: float = 0.0,
               handling: bool = True,
-              relocate_move: bool = False,
+              relocate_move: bool = True,
               strict: bool = False):
     run_id = new_result_run_id()
     Randomizer().random.seed(seed)
@@ -353,7 +353,7 @@ def _build_arg_parser():
     g.add_argument('--machine-selection', choices=('exact', 'nearest'),
                    default='exact',
                    help='machine-to-equipment resolution for transport targets')
-    g.add_argument('--relocate-move', choices=('off', 'on'), default='off',
+    g.add_argument('--relocate-move', choices=('off', 'on'), default='on',
                    help='when a family machine at another node takes a delivered '
                         'lot, hold the machine and move the lot there by OHT '
                         'before processing (off: the move takes no time)')
