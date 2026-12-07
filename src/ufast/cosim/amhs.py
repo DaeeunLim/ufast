@@ -447,7 +447,12 @@ class AMHSExecutor:
             return [], []
 
         get_sec = self.bridge.get_section_for_node
-        node_secs: List[Optional[int]] = [get_sec(n) for n in node_path]
+        # Each edge belongs to the section whose node list holds both of its ends in
+        # order. A boundary node is listed in two or three sections, but
+        # get_section_for_node keeps only one of them, so it cannot place an edge.
+        edge_sec = self._edge_sections()
+        owner: List[Optional[int]] = [edge_sec.get((node_path[i], node_path[i + 1]))
+                                      for i in range(len(node_path) - 1)]
 
         # Edge times of the whole route, from one profile. A pair with no rail link
         # (should not happen on a pathfinder route) takes 0 s and splits the profile.
@@ -461,36 +466,49 @@ class AMHSExecutor:
             run = []
         self._fill_edge_times(node_path, run, edge_t)
 
-        # Accumulate time while looking for each transition point.
+        # Walk edge by edge. An edge with an owner is timed in that section, and the OHT
+        # enters the section at the edge's first node. An edge listed in no section (a
+        # layout whose sections share no boundary node) stays in the current section,
+        # and the OHT enters the section of the edge's end node on reaching it.
         section_path: List[int] = []
         section_durations: List[float] = []
-        cur_sec: Optional[int] = node_secs[0] if node_secs else None
+        cur_sec: Optional[int] = owner[0] if owner and owner[0] is not None \
+            else get_sec(node_path[0])
         accum_time = 0.0
-
         if cur_sec is not None:
             section_path.append(cur_sec)
 
-        # walk edge by edge between nodes
+        def switch(sec: int):
+            nonlocal cur_sec, accum_time
+            section_path.append(sec)
+            if cur_sec is not None:
+                section_durations.append(accum_time)
+                accum_time = 0.0
+            cur_sec = sec
+
         for i in range(len(node_path) - 1):
-            t = edge_t[i]
-            next_sec = node_secs[i + 1]
-
-            # if next_sec equals cur_sec it is movement inside the same section — just accumulate
-            if next_sec == cur_sec or next_sec is None:
-                accum_time += t
-                continue
-
-            # Section boundary — include this edge's time in the previous section's
-            # traversal time and switch to next_sec. (Node b already belongs to next_sec,
-            # so this edge is treated as the last movement "just before exiting cur_sec".)
-            accum_time += t
-            section_durations.append(accum_time)
-            section_path.append(next_sec)
-            cur_sec = next_sec
-            accum_time = 0.0
+            sec = owner[i]
+            if sec is not None and sec != cur_sec:
+                switch(sec)
+            accum_time += edge_t[i]
+            if sec is None:
+                nxt = get_sec(node_path[i + 1])
+                if nxt is not None and nxt != cur_sec:
+                    switch(nxt)
 
         section_durations.append(accum_time)
         return section_path, section_durations
+
+    def _edge_sections(self) -> Dict[Tuple[str, str], int]:
+        """(node a, node b) → id of the section that contains the edge a → b. Cached."""
+        cache = getattr(self, '_edge_sec_cache', None)
+        if cache is None:
+            cache = {}
+            for sec_id, nodes in self.bridge.section_to_nodes.items():
+                for a, b in zip(nodes, nodes[1:]):
+                    cache[(a, b)] = sec_id
+            self._edge_sec_cache = cache
+        return cache
 
     def _fill_edge_times(self, node_path: List[str], run: List[int],
                          edge_t: List[float]):
@@ -896,7 +914,10 @@ class AMHSExecutor:
 
         # the OHT idles at the destination node/section
         oht.current_node = job.to_node
-        new_sec = self.bridge.get_section_for_node(job.to_node)
+        # the section the OHT drove last; to_node can be a boundary node listed in
+        # several sections, and the node map may name one the route never entered
+        new_sec = job.section_path[-1] if job.section_path \
+            else self.bridge.get_section_for_node(job.to_node)
         if new_sec is not None:
             oht.current_section_id = new_sec
         oht.time_enter_current_section = t  # for viewer interpolation (arrival = section entry)
