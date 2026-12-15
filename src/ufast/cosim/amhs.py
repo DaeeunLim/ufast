@@ -1103,12 +1103,20 @@ class AMHSExecutor:
         is given a job; from then on its waits are those of a transport."""
         if now < self.measurement_start_time:
             return
-        if getattr(job, 'cruise', False) and oht.deferred_job is None:
-            self.cruise_blocked_time += now - since
-        else:
-            self.total_blocked_time += now - since
-            self.blocked_time_by_section[sec] = \
-                self.blocked_time_by_section.get(sec, 0.0) + (now - since)
+        waited = now - since
+        given = oht.deferred_job if getattr(job, 'cruise', False) else job
+        if given is None:
+            self.cruise_blocked_time += waited
+            return
+        # a circulating OHT that was given its job while it stood waiting: the part of
+        # the wait before that was the wait of an idle vehicle
+        idle = 0.0
+        if given is not job:
+            idle = min(max(given.request_time - since, 0.0), waited)
+            self.cruise_blocked_time += idle
+        self.total_blocked_time += waited - idle
+        self.blocked_time_by_section[sec] = \
+            self.blocked_time_by_section.get(sec, 0.0) + (waited - idle)
 
     def _schedule_deadlock_check(self, now: float):
         if self._deadlock_check_pending or self.instance is None:

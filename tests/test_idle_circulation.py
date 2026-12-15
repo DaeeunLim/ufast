@@ -505,6 +505,50 @@ def test_a_circulating_vehicle_with_a_job_waits_as_a_transport():
     assert amhs.blocked_time_by_section == {first: pytest.approx(40.0)}
 
 
+def test_a_wait_is_split_at_the_moment_the_circulating_vehicle_is_given_its_job():
+    # the job's route starts in the section the vehicle already waits for, so it keeps
+    # its place in that queue: idle wait up to the request, transport wait after it
+    from ufast.cosim.amhs import AMHSExecutor, TransportJob
+    amhs = object.__new__(AMHSExecutor)
+    amhs.measurement_start_time = 0.0
+    amhs.total_blocked_time = amhs.cruise_blocked_time = 0.0
+    amhs.blocked_time_by_section = {}
+    leg = TransportJob(None, 'a', 'b', 0.0, lambda dt, dur: None)
+    leg.cruise = True
+    job = TransportJob(object(), 'c', 'd', 20.0, lambda dt, dur: None)       # requested at 20
+    amhs._count_blocked_time(SimpleNamespace(deferred_job=job), leg, 7, 5.0, 45.0)
+    assert (amhs.cruise_blocked_time, amhs.total_blocked_time) == (15.0, 25.0)
+    assert amhs.blocked_time_by_section == {7: 25.0}
+    # a wait that began after the request is a transport wait from its start
+    amhs._count_blocked_time(SimpleNamespace(deferred_job=job), leg, 8, 50.0, 60.0)
+    assert (amhs.cruise_blocked_time, amhs.total_blocked_time) == (15.0, 35.0)
+    assert amhs.blocked_time_by_section == {7: 25.0, 8: 10.0}
+    # a transport that is not a circulation leg is never split
+    amhs._count_blocked_time(SimpleNamespace(deferred_job=None), job, 7, 0.0, 30.0)
+    assert (amhs.cruise_blocked_time, amhs.total_blocked_time) == (15.0, 65.0)
+
+
+def test_no_transport_wait_starts_before_the_transport_was_requested():
+    # a busy run with circulation: every wait booked as a transport wait lies between
+    # the request of that transport and now
+    from ufast.cosim.amhs import AMHSExecutor
+    amhs, heap = _case1(200)
+    booked = []
+    count = AMHSExecutor._count_blocked_time
+
+    def watching(self, oht, job, sec, since, now):
+        before = self.total_blocked_time
+        given = oht.deferred_job if job.cruise else job
+        count(self, oht, job, sec, since, now)
+        if given is not None:
+            booked.append((self.total_blocked_time - before, now - max(since, given.request_time)))
+
+    amhs._count_blocked_time = watching.__get__(amhs)
+    heap.pop_until(1800.0)
+    assert len(booked) > 100 and amhs.cruise_blocked_time > 0
+    assert all(time == pytest.approx(allowed, abs=1e-9) for time, allowed in booked)
+
+
 def test_the_results_report_no_circulation_limit_for_parked_vehicles():
     from ufast.cosim.results import _amhs_kpis
     ring = outer_ring(_network(RAIL).network)
