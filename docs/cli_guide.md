@@ -4,8 +4,8 @@ This document is a detailed guide to running the U-FAST semiconductor co-simulat
 CLI (Command Line Interface) mode and to its main options.
 
 U-FAST is a co-simulation engine that couples a production simulator (PySCFabSim) with a physical
-logistics simulator (AMHS). It provides the following three main CLI scripts, plus the two
-post-processing commands `ufast-analyze` and `ufast-aggregate` (see [output_files.md](output_files.md)).
+logistics simulator (AMHS). It provides the following three main CLI scripts, plus the three
+post-processing commands `ufast-analyze`, `ufast-aggregate` and `ufast-compare` (see [output_files.md](output_files.md)).
 
 1. **Integrated co-simulation runner (`python -m ufast.cosim.run` / `ufast-run`):** runs a coupled
    production + logistics (AMHS) simulation on a single production dataset and rail layout and
@@ -94,7 +94,8 @@ options are appended only when they differ from the default: `_idleoff` / `_idle
 | `<name>_kpi_timeseries.csv` | `--viz` | Periodic snapshots: `sim_time, busy_oht, section_inflight_sum, pending_queue, cumulative_delivered, max_section_inflight` |
 | `<name>_machines.csv` | `--viz` (co-simulation) | Tool busy intervals: `family, start_time, end_time, duration_s` (for Gantt/load visualisation) |
 | `<name>_trajectories.json` | `--viz` | Rerun replay log bundling the trips, snapshots and tool intervals above with the initial OHT positions (`ufast.viz.rerun_replay.show_run`) |
-| `results/aggregate/aggregate.{json,csv}` | `ufast-aggregate results/` | Multi-seed `mean/std/min/max` table grouped by configuration (base file name without `_s<seed>`) |
+| `results/aggregate/aggregate.{json,csv}` | `ufast-aggregate results/` | Multi-seed `mean/std/min/max` and 95% confidence interval of the mean, grouped by configuration (the settings recorded in `meta`, apart from the seed and the values a run counts; see [output_files.md](output_files.md) §6) |
+| `results/compare/stats.csv` | `ufast-compare results/ --by <setting> --metrics <KPI> …` | Statistical tests of KPI differences between the groups of one setting (see [output_files.md](output_files.md) §6) |
 
 **JSON blocks** (co-simulation; logistics-only has a `transport` block instead of
 `production`/`equipment`)

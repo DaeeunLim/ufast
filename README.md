@@ -53,7 +53,7 @@ pip install -e ".[gui]"     # + PyQt6 GUI
 ```
 
 Editable install registers the console commands `ufast-run`, `ufast-fromto`,
-`ufast-analyze`, and `ufast-aggregate`. Without installing, prefix commands with
+`ufast-analyze`, `ufast-aggregate`, and `ufast-compare`. Without installing, prefix commands with
 `PYTHONPATH=src` and use `python -m ufast.cosim.run` etc. from the repository
 root.
 
@@ -78,7 +78,9 @@ exports (`trips`, `kpi_timeseries`, `lots`, `machines`). Then:
 
 ```bash
 ufast-analyze                 # KPI report for the latest run (+ literature comparison)
-ufast-aggregate results/      # multi-seed mean/std aggregation by configuration
+ufast-aggregate results/      # multi-seed mean/std and 95% confidence interval by configuration
+ufast-compare results/ --by dispatcher --baseline fifo --metrics production.completed
+                              # statistical tests of the difference between configurations
 ```
 
 Without production data, run the **same AMHS layer** (blocking model,

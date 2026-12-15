@@ -11,7 +11,7 @@ license = {text = "MIT"}
 dependencies = [
     "numpy",
     "pandas",
-    "scipy",            # C Dijkstra acceleration for fast_pathfinder
+    "scipy",            # C Dijkstra acceleration for fast_pathfinder; statistics of ufast-aggregate / ufast-compare
     "python-dateutil",
     "pytz",
     "six",
@@ -29,6 +29,7 @@ ufast-run = "ufast.cosim.run:main"
 ufast-fromto = "ufast.cosim.run_fromto:main"
 ufast-analyze = "ufast.cosim.analyze:main"
 ufast-aggregate = "ufast.cosim.aggregate:main"
+ufast-compare = "ufast.cosim.compare:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

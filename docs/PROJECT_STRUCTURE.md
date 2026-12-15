@@ -30,7 +30,7 @@ There are two execution modes:
 
 - **CLI mode** — headless execution for experiments.
   Co-simulation `ufast-run` (`python -m ufast.cosim.run`) and logistics-only `ufast-fromto`
-  (`python -m ufast.cosim.run_fromto`), plus `ufast-analyze` and `ufast-aggregate` for post-processing.
+  (`python -m ufast.cosim.run_fromto`), plus `ufast-analyze`, `ufast-aggregate` and `ufast-compare` for post-processing.
   `cosim → production + route(+bridge) → common/viz`
 - **GUI mode** (`python -m ufast.main_ui`) — PyQt6 integrated UI (`pip install -e ".[gui]"`).
   `main_ui → gui/core/drawing/control/layout/integration → route`
@@ -41,7 +41,7 @@ There are two execution modes:
 
 | Subpackage | Role |
 |------|------|
-| `ufast/cosim/` | **Co-simulation runner.** `run.py` is the main entry point (`ufast-run`). Couples the production DES and the AMHS event by event (`instance.py`), executes transports with the capacity-constrained queue model or the delay-based models (`amhs.py`), idle circulation on the outer ring of the layout (`idle_circulation.py`), vehicle specification and kinematics (`vehicle.py`, `kinematics.py`), warm-up policy (`warmup.py`), result saving (`results.py`), comparison with literature reference values (`analyze.py`, `reference.py`), multi-seed aggregation (`aggregate.py`). The logistics-only runner (`run_fromto.py`, `fromto_amhs.py`, `heap_instance.py`) drives the same AMHS layer from a FromTo demand table. Details in `src/ufast/cosim/README.md` |
+| `ufast/cosim/` | **Co-simulation runner.** `run.py` is the main entry point (`ufast-run`). Couples the production DES and the AMHS event by event (`instance.py`), executes transports with the capacity-constrained queue model or the delay-based models (`amhs.py`), idle circulation on the outer ring of the layout (`idle_circulation.py`), vehicle specification and kinematics (`vehicle.py`, `kinematics.py`), warm-up policy (`warmup.py`), result saving (`results.py`), comparison with literature reference values (`analyze.py`, `reference.py`), multi-seed aggregation (`aggregate.py`) and statistical tests between configurations (`compare.py`). The logistics-only runner (`run_fromto.py`, `fromto_amhs.py`, `heap_instance.py`) drives the same AMHS layer from a FromTo demand table. Details in `src/ufast/cosim/README.md` |
 | `ufast/production/` | **Production simulator** — PySCFabSim-derived DES. Dataset loading (`read.py`), events/dispatching (`events.py`, `dispatching/`), machine and lot models. Details in `src/ufast/production/README.md` |
 | `ufast/route/` | **AMHS route management** — Dijkstra search (+scipy C acceleration), congestion penalty, detour limits, co-sim bridge, assignment strategies. Details in `src/ufast/route/ROUTE_MANAGER.md` |
 | `ufast/common/` | Shared utilities — KPI logger (`logger.py`, `equipment_kpi.py`), parsers (`fromto_parser.py`, `dxf_parser.py`, `rail_format.py`), input consistency check (`consistency.py`), **SMAT2022→.rail converter** (`smat2022_to_rail.py`), rail I/O (`rail_io.py`), custom strategy loader (`strategy_loader.py`) |
@@ -67,7 +67,7 @@ Each subpackage has its own `README.md` (the route package uses `ROUTE_MANAGER.m
 
 | Folder | Content |
 |------|------|
-| `results/` | CLI run outputs: `results/<run_id>/` per run, `results/aggregate/` from `ufast-aggregate`, `results/baseline/` cache and `results/baseline_compare/` figures from `scripts/compare_baselines.py` |
+| `results/` | CLI run outputs: `results/<run_id>/` per run, `results/aggregate/` from `ufast-aggregate`, `results/compare/` from `ufast-compare`, `results/baseline/` cache and `results/baseline_compare/` figures from `scripts/compare_baselines.py` |
 | `logs/` | GUI run outputs (`logs/logistics/`, `logs/replay/`, `logs/production/`) and batch-script logs |
 
 ## scripts/ details
@@ -82,7 +82,7 @@ Each subpackage has its own `README.md` (the route package uses `ROUTE_MANAGER.m
 ## Entry point summary
 
 All commands are run **from the repository root**. After `pip install -e .` the `ufast-run`,
-`ufast-fromto`, `ufast-analyze` and `ufast-aggregate` console commands are available; without
+`ufast-fromto`, `ufast-analyze`, `ufast-aggregate` and `ufast-compare` console commands are available; without
 installing, use `PYTHONPATH=src python -m ufast.cosim.run` etc.
 
 ```bash
@@ -94,7 +94,8 @@ ufast-fromto dataset/case1.rail dataset/case1_Fromto.dat --oht 50 --duration 360
 
 # Post-processing
 ufast-analyze                 # KPI report for the latest run
-ufast-aggregate results/      # multi-seed mean/std by configuration
+ufast-aggregate results/      # multi-seed mean/std and 95% confidence interval by configuration
+ufast-compare results/ --by dispatcher --metrics production.completed   # tests between configurations
 
 # Baseline comparison (needs external baseline checkouts)
 python scripts/compare_baselines.py --days 365 --simulators pysc logi --datasets HVLM LVHM LVLM

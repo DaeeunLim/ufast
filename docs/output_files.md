@@ -38,6 +38,7 @@ reproducing a run is in these files.
 | `<name>_machines.csv` | `--viz` (co-simulation) | Tool busy intervals (§4) |
 | `<name>_trajectories.json` | `--viz` | Integrated trajectory log for Rerun replay (§5) |
 | `results/aggregate/aggregate.{json,csv}` | `ufast-aggregate results/` | Multi-seed aggregation table (§6) |
+| `results/compare/stats.csv` | `ufast-compare results/ --by …` | Statistical tests between configurations (§6) |
 
 ## 3. Integrated KPI JSON (`<name>.json`)
 
@@ -74,11 +75,113 @@ vehicle movements and KPI time series in the Rerun viewer. Only transports are r
 legs that idle vehicles drive while circulating are not in the log, so the replay shows a vehicle at
 its last delivery point until its next transport starts.
 
-## 6. Multi-seed aggregation (`ufast-aggregate`)
+## 6. Multi-seed aggregation and tests (`ufast-aggregate`, `ufast-compare`)
 
-`ufast-aggregate results/` groups the JSON files by configuration (base file name without
-`_s<seed>`) and writes `results/aggregate/aggregate.json` and `aggregate.csv` (metric, n, mean,
-std, min, max).
+`ufast-aggregate results/` groups the JSON files by configuration (all settings recorded in
+`meta`, apart from the seed and the values a run counts, such as its wall time) and writes
+`results/aggregate/aggregate.json` and `aggregate.csv` with, for every KPI of every group: `mean`,
+`std`, `min`, `max`, the two-sided 95% confidence interval of the mean over the seeds (`ci95_low`,
+`ci95_high`; t distribution), `rel_halfwidth` (half the interval width divided by the absolute
+mean) and `n`, the number of runs that have the KPI. `n` is smaller than `n_runs` for a KPI that some runs
+do not have (the KPIs of a lot class are absent from a run in which no lot of that class was
+finished); the interval is empty when `n` is below two. The `config` column and the console
+labels name the settings in which the groups differ, beyond the dataset, days, fleet size and
+dispatcher columns (for example `load_factor=1.2`). The dataset, the rail and the from-to file
+count by their names (`dataset_short`, `rail_short`, `fromto_short`), not by the path they were
+given with, so the same experiment run from another folder is the same configuration. Files of
+the same name in different folders therefore count as the same input, and a note says when the
+results were given such files: give two variants of a layout different file names (or compare
+them with `ufast-compare --by rail_file`). The numbers in `aggregate.csv` are rounded to four
+decimals; `aggregate.json` has the full values. With several input folders, or with result files
+as inputs, the tables go to the folder that holds all inputs.
+
+`ufast-compare` tests whether a KPI differs between configurations:
+
+```bash
+ufast-compare results/ --by dispatcher --baseline fifo \
+    --metrics production.completed amhs.avg_delivery_s
+ufast-compare results/ --by num_oht --baseline 100 --equivalence 0.01 \
+    --metrics production.completed --out results/compare/fleet.csv
+```
+
+| Option | Meaning |
+|---|---|
+| `--by KEY` | The setting whose values are the groups: a `meta` key such as `dispatcher`, `num_oht`, `load_factor`, or a dotted name such as `vehicle.max_speed_mm_s` (one setting, not a whole block such as `vehicle`) |
+| `--metrics PATH …` | KPIs as dotted paths into the result JSON (`production.completed`, `amhs.avg_delivery_s`, `meta.wall_time_s`) |
+| `--baseline VALUE` | The group every other group is compared with (default: the first group of all results, numbers in numeric order) |
+| `--equivalence M` | Also test equivalence (TOST) within the margin `M × |baseline mean|`, e.g. `0.01` for ±1% |
+| `--ignore KEY …` | Settings that are not to keep runs apart. Without it, runs are compared only with runs that share all their other settings, one comparison per combination |
+| `--unpaired` | Do not pair runs by seed |
+| `--out FILE` | Output file (a name ending in `.csv`), or a folder to put `stats.csv` in (default `<input folder>/compare/stats.csv`; with several inputs, in the folder that holds them all) |
+
+How the comparison is made:
+
+- **Configurations.** Runs are compared only with runs that have the same other settings. With
+  three rules at four fleet sizes, `--by dispatcher` gives one comparison per fleet size, named
+  in the `config` column (`num_oht=100`). A combination that lacks the baseline, or has only one
+  group, is left out and a message says so. Numbers that are equal are one group, however they
+  are written (`100`, `100.0`).
+- **Pairs.** Two runs with the same seed, one in a group and one in the baseline, are a pair.
+  When a group and the baseline have the same seeds, the paired t-test and the Wilcoxon
+  signed-rank test are used; otherwise (or with `--unpaired`) Welch's t-test and the
+  Mann-Whitney U test, which take the two groups as independent. A message says when a group is
+  not paired because its seeds differ from the baseline's.
+- **Several groups.** Every group is tested against the baseline, and `p_t_holm` /
+  `p_rank_holm` are the p-values Holm-corrected over those comparisons of one KPI in one
+  configuration: all that have two or more runs on both sides, also those in which the t-test
+  could not be made. `omnibus` / `p_omnibus` give one test over all groups: Friedman when all
+  groups have the same seeds, Kruskal-Wallis otherwise.
+- **Equivalence.** `p_tost` is the larger p-value of two one-sided t-tests; a small value says
+  the means differ by less than the margin `eq_margin` = `M × |baseline mean|`. Because the
+  baseline mean is estimated from the same runs, the two tests are of `x − (1 − M)·y > 0` and
+  `x − (1 + M)·y < 0` (x the group, y the baseline; for a negative baseline mean, with `−M` in
+  place of `M`). A large `p_t` alone does not show that two configurations are equivalent.
+  There is no equivalence test for a KPI whose baseline mean is zero, and the test has to show
+  as well that the baseline mean is not zero: a KPI that is zero in most runs, or varies over
+  the seeds as much as its mean, cannot be shown equivalent even between identical runs.
+- **Effect size.** Cohen's d_z for pairs (mean difference over the standard deviation of the
+  differences), Hedges' g otherwise.
+- **Ignored settings.** `--ignore` is for a setting that should not keep runs apart (the
+  `custom_strategies` entry that comes with a custom rule, say). If a group then has several
+  runs of one seed (`--by dispatcher --ignore num_oht` on three rules at four fleet sizes), the
+  value of a seed is the mean of its runs and the number of observations stays the number of
+  seeds; every seed of every group must have the same runs, or the command stops. If the runs
+  compared differ in an ignored setting (the groups as a whole, the two runs of a pair, or the
+  shares of the two groups when they are not paired), a note says that the difference includes
+  its effect.
+- **Missing KPIs.** A run that does not have a KPI is left out of the comparison of that KPI
+  (when runs are pooled, the whole seed is), and a message names the group and the seeds. For a
+  count that is absent because it was zero (no lot of a class finished), the remaining runs are
+  not a fair sample: compare a KPI that every run has. A value that is not a finite number
+  counts as absent.
+
+`stats.csv` has one row per combination of the other settings (`config`), metric and group:
+`metric, by, config, group, baseline, n_group, n_baseline, paired, mean_group, mean_baseline,
+mean_diff, rel_diff_pct, diff_ci95_low, diff_ci95_high, test, p_t, p_t_holm, rank_test, p_rank,
+p_rank_holm, effect_name, effect, omnibus, p_omnibus, eq_margin, p_tost`. `mean_diff` is group
+minus baseline, `rel_diff_pct` the same in percent of the absolute baseline mean (so it has the
+sign of `mean_diff`) and `diff_ci95_*` the 95% confidence interval of `mean_diff`.
+
+What the p-values are:
+
+- The t-tests and the confidence intervals assume that the values (for pairs, the differences)
+  are roughly normal over the seeds. Where the values have no spread at all (every pair differs
+  by the same amount, or all values of both groups are the same), a t-test cannot be made:
+  `p_t` and the effect size are `nan`, the interval is the single value `mean_diff`, and the
+  rank test is the one to read. Values that differ by less than 10⁻¹² of the largest value
+  count as equal (rounding).
+- The Wilcoxon and Mann-Whitney p-values are exact, ties included (up to 50 runs; a normal
+  approximation beyond). They need no normality, but with few seeds they cannot be small: five
+  pairs give 0.0625 at best, five runs against five unpaired 0.0079. Showing a difference at the
+  5% level with the signed-rank test takes at least six seeds. `p_rank` is 1 when every pair is
+  equal.
+- The Friedman and Kruskal-Wallis p-values are chi-square approximations, rough with fewer than
+  about ten runs a group. They are `nan` when a group has a single run.
+- `p_tost` and `p_omnibus` are not corrected for the number of comparisons. `p_tost` below 0.05
+  says that both one-sided tests reject at the 5% level, which is roughly the 90% (not the 95%)
+  confidence interval of the difference lying within the margin.
+- A p-value is `nan` where its test cannot be made: all of them for a group of one run, `p_t`
+  where there is no spread.
 
 ## 7. Output summary by mode and option
 
@@ -89,6 +192,7 @@ std, min, max).
 | `ufast-fromto` | `fromto_<…>.json` |
 | `ufast-fromto --viz` | above + `_trips.csv`, `_kpi_timeseries.csv`, `_trajectories.json` |
 | `ufast-aggregate results/` | `results/aggregate/aggregate.json`, `aggregate.csv` |
+| `ufast-compare results/ --by …` | `results/compare/stats.csv` |
 
 Note: per-section occupancy and blocking heatmaps are figures, not runner outputs. They are produced
 by `scripts/make_queue_occupancy_heatmap.py` (instrumented run) and

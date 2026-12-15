@@ -3,7 +3,7 @@ U-FAST (Unified Fab-AMHS Simulation Toolkit)
 — an integrated co-simulation toolkit for production (fab) simulation and AMHS simulation.
 
 Subpackages:
-  cosim        Integrated runner (run/analyze/aggregate, AMHS core)
+  cosim        Integrated runner (run/analyze/aggregate/compare, AMHS core)
   production   Production DES (PySCFabSim fork)
   route        AMHS route management (Dijkstra + congestion penalty)
   common       Shared utilities: parsers, loggers, strategy loader

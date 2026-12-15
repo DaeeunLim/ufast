@@ -77,7 +77,8 @@ logs/
 ```
 
 CLI experiments repeated with different seeds can be aggregated into per-configuration KPI
-mean/std with `python3 -m ufast.cosim.aggregate`.
+mean/std and confidence intervals with `python3 -m ufast.cosim.aggregate`, and tested against each
+other with `python3 -m ufast.cosim.compare`.
 
 ---
 
@@ -94,7 +95,7 @@ mean/std with `python3 -m ufast.cosim.aggregate`.
 
 ```
 repo/
-├── pyproject.toml           # pip install -e . (console commands: ufast-run/fromto/analyze/aggregate)
+├── pyproject.toml           # pip install -e . (console commands: ufast-run/fromto/analyze/aggregate/compare)
 ├── dataset/                 # rail (.rail), From-To, and SMT2020 datasets
 ├── results/                 # CLI experiment results (generated)
 ├── examples/                # custom strategy examples (.py)
@@ -105,7 +106,7 @@ repo/
 └── src/
     └── ufast/               # ★ distributed package
         ├── main_ui.py       # GUI entry point (AMHS app logic + mode integration)
-        ├── cosim/           # ★ CLI integrated runner + analysis (run/analyze/aggregate)
+        ├── cosim/           # ★ CLI integrated runner + analysis (run/analyze/aggregate/compare)
         ├── production/      # ★ production DES core (PySCFabSim fork) — shared by CLI and GUI
         ├── route/           # section-based routing/dispatch (U-FAST AMHS)
         ├── control/ core/ layout/  # AMHS simulator (From-To driven)
