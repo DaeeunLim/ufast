@@ -125,12 +125,38 @@ def collect_results(instance, amhs, meta: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     amhs_kpi = _amhs_kpis(amhs, instance.current_time)
+    amhs_kpi['by_lot_class'] = _lot_class_kpis(getattr(amhs, 'lot_stats', {}))
     return {
         'meta': meta,
         'production': production,
         'equipment': collect_equipment_kpis(instance),
         'amhs': amhs_kpi,
     }
+
+
+def _lot_class_kpis(lot_stats: Dict[str, Dict]) -> Dict[str, Dict[str, Any]]:
+    """Transport KPIs of the delivered transports per lot class (Regular / Hot / SuperHot)."""
+    out = {}
+    for cls in ('Regular', 'Hot', 'SuperHot', 'Other'):
+        parts = [s for name, s in lot_stats.items() if categorize(name) == cls]
+        jobs = sum(s['jobs'] for s in parts)
+        if not jobs:
+            continue
+        transport = sum(s['transport'] for s in parts)
+        wait = sum(s['wait'] for s in parts)
+        blocked = sum(s['blocked'] for s in parts)
+        delivery = sorted(d for s in parts for d in s['delivery'])
+        out[cls] = {
+            'jobs': jobs,
+            'avg_transport_s': round(transport / jobs, 2),
+            'avg_oht_wait_s': round(wait / jobs, 2),
+            'avg_delivery_s': round((wait + transport) / jobs, 2),
+            'delivery_p95_s': round(_percentile(delivery, 95), 2),
+            'blocked_time_s': round(blocked, 2),
+            'avg_blocked_s': round(blocked / jobs, 3),
+            'blocked_job_pct': round(100.0 * sum(s['blocked_jobs'] for s in parts) / jobs, 2),
+        }
+    return out
 
 
 def _amhs_kpis(amhs, current_time: float) -> Dict[str, Any]:
@@ -302,7 +328,8 @@ def save_csv_exports(json_path: str, *,
             w.writerow(['oht_id', 'request_time', 'assignment_time',
                         'delivery_time', 'empty_duration', 'loaded_duration',
                         'total_duration', 'congestion',
-                        'empty_path_len', 'loaded_path_len'])
+                        'empty_path_len', 'loaded_path_len',
+                        'lot_name', 'lot_class', 'blocked_s'])
             for t in trip_log:
                 empty_dur = t.get('empty_duration', 0.0) or 0.0
                 loaded_dur = t.get('loaded_duration', 0.0) or 0.0
@@ -315,6 +342,9 @@ def save_csv_exports(json_path: str, *,
                     t.get('congestion', 1.0),
                     len(t.get('empty_path', []) or []),
                     len(t.get('loaded_path', []) or []),
+                    t.get('lot_name', '') or '',
+                    categorize(t['lot_name']) if t.get('lot_name') else '',
+                    t.get('blocked_s', 0.0) or 0.0,
                 ])
         written.append(path)
 

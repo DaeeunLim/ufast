@@ -13,7 +13,7 @@ Interpolation method:
 """
 from __future__ import annotations
 import json
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, fields, asdict
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -96,7 +96,9 @@ class TrajectoryLog:
                       oht_total: int = 0,
                       ) -> 'TrajectoryLog':
         """Raw dict list accumulated by the AMHS executor -> TrajectoryLog."""
-        trips = [Trip(**d) for d in trip_dicts]
+        # the executor's log also carries columns of _trips.csv that a trajectory does not need
+        keep = {f.name for f in fields(Trip)}
+        trips = [Trip(**{k: v for k, v in d.items() if k in keep}) for d in trip_dicts]
         return cls(
             trips=trips,
             oht_initial_positions=initial_positions,

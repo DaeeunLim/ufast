@@ -118,6 +118,7 @@ class TransportJob:
         self.empty_actual = 0.0          # actual up to pickup (with congestion)
         self.loaded_actual = 0.0         # actual after pickup (with congestion)
         self.wait = 0.0
+        self.blocked_s = 0.0             # time its OHT stood waiting for room in a section
         self.count_for_stats = True
         self.cruise = False              # idle-circulation leg (lot is None, not a transport)
         # trajectory compatibility — the two legs' node_paths, kept separate since the atomic era
@@ -395,6 +396,9 @@ class AMHSExecutor:
         # trajectory recording
         self.initial_positions: Dict[str, str] = {o.name: o.current_node for o in self.ohts}
         self.trip_log: List[Dict] = []
+        # delivered transports per lot name (measurement window): counts, time sums and
+        # delivery-time samples; the results group them into lot classes
+        self.lot_stats: Dict[str, Dict] = {}
 
         self._oht_by_name: Dict[str, OHT] = {o.name: o for o in self.ohts}
         self.idle: List[OHT] = list(self.ohts)
@@ -974,6 +978,7 @@ class AMHSExecutor:
             self.total_wait_for_oht += job.wait
             self.delivery_samples.append(job.wait + job.dur)
             self.transport_samples.append(job.dur)
+            self._count_for_lot(job, self.delivery_samples[-1])
             if job.empty_actual > 0 or job.loaded_actual > 0:
                 self.total_empty_time += job.empty_actual
                 self.total_loaded_time += job.loaded_actual
@@ -1002,6 +1007,8 @@ class AMHSExecutor:
                 'empty_duration': empty_dur,
                 'loaded_duration': loaded_dur,
                 'congestion': (job.dur / job.free_flow) if job.free_flow else 1.0,
+                'lot_name': getattr(job.lot, 'name', '') or '',
+                'blocked_s': job.blocked_s,
             })
 
         # Increment the delivered count (excluding repositions)
@@ -1117,6 +1124,23 @@ class AMHSExecutor:
         self.total_blocked_time += waited - idle
         self.blocked_time_by_section[sec] = \
             self.blocked_time_by_section.get(sec, 0.0) + (waited - idle)
+        given.blocked_s += waited - idle      # and on the transport that waited
+
+    def _count_for_lot(self, job: TransportJob, delivery: float):
+        """Add a delivered transport to the statistics of its lot name (co-simulation)."""
+        name = getattr(job.lot, 'name', None)
+        if not isinstance(name, str):
+            return
+        stats = self.lot_stats.get(name)
+        if stats is None:
+            stats = self.lot_stats[name] = {'jobs': 0, 'transport': 0.0, 'wait': 0.0,
+                                            'blocked': 0.0, 'blocked_jobs': 0, 'delivery': []}
+        stats['jobs'] += 1
+        stats['transport'] += job.dur
+        stats['wait'] += job.wait
+        stats['blocked'] += job.blocked_s
+        stats['blocked_jobs'] += job.blocked_s > 0
+        stats['delivery'].append(delivery)
 
     def _schedule_deadlock_check(self, now: float):
         if self._deadlock_check_pending or self.instance is None:

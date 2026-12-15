@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections import defaultdict, deque
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -132,8 +133,9 @@ class TestWakeWaiters:
             ex.section_inflight[7] = ex.section_inflight.get(7, 0) + 1
 
         ex.on_section_enter = fake_enter
+        jobs = {name: SimpleNamespace(blocked_s=0.0) for name in 'ABC'}
         for name in ('A', 'B', 'C'):
-            ex._waiting[7].append((_FakeOHT(name), object(), 1))
+            ex._waiting[7].append((_FakeOHT(name), jobs[name], 1))
             ex._blocked_since[name] = (7, 0.0)
 
         ex._wake_waiters(7, now=100.0)
@@ -142,6 +144,8 @@ class TestWakeWaiters:
         assert [w[0].name for w in ex._waiting[7]] == ['C']
         assert 'C' in ex._blocked_since
         assert ex.total_blocked_time == 200.0  # A and B each waited 100s
+        # each wait is also booked on the transport that waited
+        assert [jobs[name].blocked_s for name in 'ABC'] == [100.0, 100.0, 0.0]
 
 
 class TestForceAdmit:
@@ -157,12 +161,14 @@ class TestForceAdmit:
 
         ex.on_section_enter = fake_enter
         oht = _FakeOHT('A')
-        ex._waiting[7].append((oht, object(), 1))
+        job = SimpleNamespace(blocked_s=0.0)
+        ex._waiting[7].append((oht, job, 1))
         ex._blocked_since['A'] = (7, 0.0)
 
         ex._force_admit('A', t=50.0)
 
         assert calls == [('A', True)]
+        assert job.blocked_s == 50.0            # the wait up to the forced entry
         assert not ex._waiting[7]
         assert 'A' not in ex._blocked_since
         assert ex.deadlock_forced == 1
