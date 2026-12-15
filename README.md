@@ -101,7 +101,7 @@ equipment ↔ rail EQ list; dataset tool families ↔ rail destinations) and pri
 `consistency[...]` summary. Unmatched names are skipped with a warning by
 default; add `--strict` to abort instead.
 
-See `ufast-run --help` for all options (dispatch rules, congestion models, idle
+See `ufast-run --help` for all options (dispatch rules, production load, congestion models, idle
 repositioning, dynamic routing, custom strategy plugins),
 [docs/cli_guide.md](docs/cli_guide.md) for a full guide, and
 [docs/output_files.md](docs/output_files.md) for the result files and their fields. The GUI is started with

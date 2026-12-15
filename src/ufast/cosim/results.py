@@ -409,6 +409,9 @@ def auto_result_path(results_dir: str, meta: Dict[str, Any]) -> str:
             extras += f'_ms{msel}'  # 'nearest' → '_msnearest' (avoids clashing with exact)
         sw = float(meta.get('static_warmup_days', 0.0) or 0.0)
         settle = float(meta.get('amhs_settling_days', 0.0) or 0.0)
+        lf = float(meta.get('load_factor', 1.0) or 1.0)
+        if lf != 1.0:
+            extras += f'_lf{_fmt_suffix_number(lf)}'
         if sw:
             extras += f'_sw{_fmt_suffix_number(sw)}'
         if settle:

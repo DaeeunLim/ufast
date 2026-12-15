@@ -1,3 +1,4 @@
+import math
 from typing import Dict, List
 
 from ufast.production.classes import Machine, FileRoute, Lot
@@ -7,11 +8,22 @@ from ufast.production.randomizer import Randomizer
 from ufast.production.tools import get_interval, get_distribution, UniformDistribution, date_time_parse
 
 
+def check_load_factor(load_factor) -> float:
+    load_factor = float(load_factor)
+    if not (math.isfinite(load_factor) and load_factor > 0):
+        raise ValueError(f"load_factor must be a positive number, not {load_factor!r}")
+    return load_factor
+
+
 class FileInstance(Instance):
 
     def __init__(self, files: Dict[str, List[Dict]], run_to, lot_for_machine, plugins,
-                 machine_equipment: Dict[str, List[Dict]] = None):
+                 machine_equipment: Dict[str, List[Dict]] = None, load_factor: float = 1.0):
         self.run_to = float(run_to)
+        # Release rate of new lots relative to the dataset: the interval between releases
+        # of every order is divided by load_factor. Lots already in the fab at the start
+        # (WIP) and the time each lot is given until its due date are not changed.
+        self.load_factor = check_load_factor(load_factor)
         machines = []
         machine_id = 0
         r = Randomizer()
@@ -56,7 +68,7 @@ class FileInstance(Instance):
         for order in files['order.txt']:
             assert pieces == order['PIECES']
             first_release = 0
-            release_interval = get_interval(order['REPEAT'], order['RUNITS'])
+            release_interval = get_interval(order['REPEAT'], order['RUNITS']) / self.load_factor
             relative_deadline = (date_time_parse(order['DUE']) - date_time_parse(order['START'])).total_seconds()
 
             for i in range(order['RPT#']):

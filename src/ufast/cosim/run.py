@@ -29,6 +29,7 @@ from ufast.route import RouteManager, SectionNodeBridge
 from ufast.cosim.idle_circulation import outer_ring
 from ufast.route.logistics_logger import get_logistics_logger
 from ufast.cosim.instance import UFastInstance
+from ufast.production.file_instance import check_load_factor
 from ufast.cosim.amhs import AMHSExecutor
 from ufast.cosim.equipment_mapping import infer_layout_dir, load_machine_equipment
 from ufast.cosim.results import new_result_run_id
@@ -105,8 +106,10 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               handling: bool = True,
               relocate_move: bool = True,
               strict: bool = False,
-              custom_dispatcher_path: str = ''):
+              custom_dispatcher_path: str = '',
+              load_factor: float = 1.0):
     run_id = new_result_run_id()
+    load_factor = check_load_factor(load_factor)
     # a rule file that cannot be loaded stops the run: no silent fall-back to --dispatcher
     dispatcher, disp, custom_dispatcher = _production_rule(dispatcher, custom_dispatcher_path)
     Randomizer().random.seed(seed)
@@ -116,7 +119,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         vehicle_spec = load_vehicle_spec()
 
     print(f"[U-FAST] dataset={dataset_dir}")
-    print(f"[U-FAST] rail={rail_file} | days={days} | OHT={num_oht} | dispatcher={dispatcher}")
+    print(f"[U-FAST] rail={rail_file} | days={days} | OHT={num_oht} | dispatcher={dispatcher}"
+          + (f" | load factor={load_factor:g}" if load_factor != 1.0 else ""))
 
     files = read_all(dataset_dir)
 
@@ -241,7 +245,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
                             machine_equipment=machine_equipment,
                             machine_selection=machine_selection,
                             warmup_policy=warmup_policy,
-                            relocate_move=relocate_move)
+                            relocate_move=relocate_move,
+                            load_factor=load_factor)
     # Schedule the first idle reposition tick (no-op unless idle_positioning='on').
     amhs.schedule_first_reposition(0.0)
     amhs.schedule_circulation_start(warmup_policy.static_warmup_s)
@@ -282,6 +287,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         'alpha': congestion_alpha,
         'seed': seed,
         'dispatcher': dispatcher,
+        'load_factor': load_factor,
         'amhs_strategy': amhs_strategy,
         'congestion_model': congestion_model,
         'idle_positioning': idle_positioning,
@@ -343,6 +349,14 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     return instance, amhs, saved_traj
 
 
+def _load_factor_arg(text: str) -> float:
+    import argparse
+    try:
+        return check_load_factor(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a positive number, not {text!r}")
+
+
 def _build_arg_parser():
     """CLI argument definition — organised with argparse for the SoftwareX release (provides --help)."""
     import argparse
@@ -368,6 +382,10 @@ def _build_arg_parser():
                    help='production lot-dispatch rule: fifo (longest waiting), cr '
                         '(critical ratio), random, edd (earliest due date), spt / lpt '
                         '(shortest / longest processing time of the waiting step)')
+    g.add_argument('--load-factor', type=_load_factor_arg, default=1.0, metavar='F',
+                   help='release rate of new lots relative to the dataset: the interval '
+                        'between releases is divided by F (1.2 = 20%% more lots per day); '
+                        'lots in the fab at the start are not changed')
     g.add_argument('--static-warmup-days', type=float, default=0.0,
                    help='static-transport warm-up period before co-simulation')
     g.add_argument('--amhs-settling-days', type=float, default=0.0,
@@ -457,6 +475,7 @@ def _run_cli(a):
               custom_idle_path=a.custom_idle,
               custom_routing_cost_path=a.custom_routing_cost,
               custom_dispatcher_path=a.custom_dispatcher,
+              load_factor=a.load_factor,
               machine_selection=a.machine_selection,
               static_warmup_days=a.static_warmup_days,
               amhs_settling_days=a.amhs_settling_days,

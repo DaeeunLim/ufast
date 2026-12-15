@@ -29,7 +29,7 @@ class UFastInstance(FileInstance):
 
     def __init__(self, files, run_to, lot_for_machine, plugins, route_manager, amhs,
                  machine_equipment=None, machine_selection='exact',
-                 warmup_policy=None, relocate_move=False):
+                 warmup_policy=None, relocate_move=False, load_factor=1.0):
         # FileInstance.__init__ calls next_step(), which can call
         # _lot_ready_for_step().  Prepare the AMHS seam before super().
         self.rm = route_manager
@@ -67,7 +67,7 @@ class UFastInstance(FileInstance):
         self._starting_held = False
 
         super().__init__(files, run_to, lot_for_machine, plugins,
-                         machine_equipment=machine_equipment)
+                         machine_equipment=machine_equipment, load_factor=load_factor)
 
         # AMHS owns inter-step movement in co-sim mode.
         for route in self.routes.values():
