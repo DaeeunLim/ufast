@@ -26,11 +26,12 @@ feeds back into production KPIs and vice versa.
   ablation (`off` / `global_tip` / `section_local` / `queue`). Both models
   share the same rail parser, routing, and dispatch strategies. The
   logistics-only mode (`ufast-fromto`) runs on this same AMHS layer.
-- **Policy slots** — AMHS dispatch strategies (`fifo`, `nearest`, `same_section`,
+- **Policy slots** — production dispatching rules (`fifo`, `cr`, `random`, `edd`, `spt`,
+  `lpt`), AMHS dispatch strategies (`fifo`, `nearest`, `same_section`,
   `congestion`), idle-vehicle circulation on the outermost rails of the layout (default;
   `--idle off` parks idle vehicles instead), congestion-aware dynamic routing,
   destination machine selection, and **custom strategy plugins** loadable from
-  user `.py`/`.pkl` files (`--custom-assignment/-routing/-idle/-routing-cost`;
+  user `.py`/`.pkl` files (`--custom-assignment/-routing/-idle/-routing-cost/-dispatcher`;
   drop them in `strategies/`, templates in `examples/`).
 - **Experiment workflow** — warm-up policies for steady-state measurement,
   JSON + CSV results export, KPI report with literature reference comparison,
@@ -112,7 +113,7 @@ repositioning, dynamic routing, custom strategy plugins),
 pyproject.toml        package definition (src-layout)
 dataset/              SMT2020 production datasets (HVLM/LVHM/LVLM) + SMAT2022 rail layout + vehicle spec
 docs/                 user documentation (CLI guide, output file specification, project structure)
-examples/             custom strategy plugin examples (templates for the four slots)
+examples/             custom strategy plugin examples (templates for the five slots)
 strategies/           your own strategy files (.py/.pkl) — found by bare name
 scripts/              experiment batches, baseline benchmark, heatmap figures, engine check
 tests/                pytest suite (incl. zero-day co-simulation smoke test)

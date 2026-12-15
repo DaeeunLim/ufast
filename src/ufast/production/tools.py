@@ -47,6 +47,9 @@ class ExponentialDistribution:
     def sample(self):
         return r.random.expovariate(1 / self.p)
 
+    def avg(self):
+        return self.p
+
 
 def get_distribution(typ, unit, *args, multiplier=1):
     arr = [multiplier * get_interval(a, unit) for a in args if a is not None]

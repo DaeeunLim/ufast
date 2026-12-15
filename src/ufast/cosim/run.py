@@ -9,6 +9,7 @@ Defaults: dataset/HVLM, dataset/SMAT2022.rail, days=1, oht=200, seed=0
 """
 from __future__ import annotations
 import os
+import re
 import statistics
 import sys
 import time
@@ -21,7 +22,7 @@ if _SRC not in sys.path:
 from ufast.paths import DATASET_DIR
 from ufast.production.read import read_all
 from ufast.production.plugins.cost_plugin import CostPlugin
-from ufast.production.dispatching.dispatcher import dispatcher_map
+from ufast.production.dispatching.dispatcher import dispatcher_map, load_custom_dispatcher
 from ufast.production.greedy import get_lots_to_dispatch_by_machine
 from ufast.production.randomizer import Randomizer
 from ufast.route import RouteManager, SectionNodeBridge
@@ -73,6 +74,20 @@ def _inject_custom_strategies(amhs, rm, bridge, *, routing='', assignment='',
     return used
 
 
+def _production_rule(dispatcher: str, custom_dispatcher_path: str = ''):
+    """(name for the results, rule function, file name of a custom rule or '')."""
+    if custom_dispatcher_path:
+        rule = load_custom_dispatcher(custom_dispatcher_path)
+        file_name = os.path.basename(custom_dispatcher_path)
+        # the name goes into the result file name: letters, digits, '_' and '-' only
+        stem = re.sub(r'[^\w-]+', '-', os.path.splitext(file_name)[0])
+        return f'custom-{stem}', rule, file_name
+    if dispatcher not in dispatcher_map:
+        raise ValueError(f"unknown dispatcher {dispatcher!r}: expected one of "
+                         f"{', '.join(dispatcher_map)}")
+    return dispatcher, dispatcher_map[dispatcher], ''
+
+
 def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               num_oht: int = 200, dispatcher: str = 'fifo', seed: int = 0,
               vehicle_spec: VehicleSpec = None, congestion_alpha: float = 0.05,
@@ -89,8 +104,11 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               amhs_settling_days: float = 0.0,
               handling: bool = True,
               relocate_move: bool = True,
-              strict: bool = False):
+              strict: bool = False,
+              custom_dispatcher_path: str = ''):
     run_id = new_result_run_id()
+    # a rule file that cannot be loaded stops the run: no silent fall-back to --dispatcher
+    dispatcher, disp, custom_dispatcher = _production_rule(dispatcher, custom_dispatcher_path)
     Randomizer().random.seed(seed)
     run_to = 3600 * 24 * days
     warmup_policy = WarmupPolicy(static_warmup_days, amhs_settling_days)
@@ -227,7 +245,9 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     # Schedule the first idle reposition tick (no-op unless idle_positioning='on').
     amhs.schedule_first_reposition(0.0)
     amhs.schedule_circulation_start(warmup_policy.static_warmup_s)
-    disp = dispatcher_map[dispatcher]
+    if custom_dispatcher:
+        custom_used['dispatching'] = custom_dispatcher
+        print(f"[U-FAST] custom dispatching: {custom_dispatcher} (used instead of --dispatcher)")
     print(f"[U-FAST] production: machines {len(instance.machines)} / lots {len(instance.dispatchable_lots)}")
 
     # ── Integrated loop ──
@@ -343,8 +363,11 @@ def _build_arg_parser():
     g.add_argument('--days', type=int, default=1, help='simulated days')
     g.add_argument('--oht', type=int, default=200, help='OHT fleet size')
     g.add_argument('--seed', type=int, default=0, help='random seed')
-    g.add_argument('--dispatcher', choices=('fifo', 'cr', 'random'),
-                   default='fifo', help='production lot-dispatch rule')
+    g.add_argument('--dispatcher', choices=tuple(dispatcher_map),
+                   default='fifo',
+                   help='production lot-dispatch rule: fifo (longest waiting), cr '
+                        '(critical ratio), random, edd (earliest due date), spt / lpt '
+                        '(shortest / longest processing time of the waiting step)')
     g.add_argument('--static-warmup-days', type=float, default=0.0,
                    help='static-transport warm-up period before co-simulation')
     g.add_argument('--amhs-settling-days', type=float, default=0.0,
@@ -393,6 +416,9 @@ def _build_arg_parser():
     g.add_argument('--custom-routing-cost', metavar='PATH', default='',
                    help='custom edge-cost function for route search '
                         '(disables the C-accelerated pathfinder)')
+    g.add_argument('--custom-dispatcher', metavar='PATH', default='',
+                   help='custom production lot-dispatch rule file (used instead '
+                        'of --dispatcher)')
 
     add_vehicle_args(p)
 
@@ -409,10 +435,13 @@ def _build_arg_parser():
 def main():
     a = _build_arg_parser().parse_args()
     from ufast.common.consistency import ConsistencyError
+    from ufast.common.strategy_loader import StrategyLoadError
     try:
         _run_cli(a)
     except ConsistencyError as e:
         sys.exit(f"[U-FAST] ❌ --strict: {e}")
+    except StrategyLoadError as e:
+        sys.exit(f"[U-FAST] ❌ --custom-dispatcher: {e}")
 
 
 def _run_cli(a):
@@ -427,6 +456,7 @@ def _run_cli(a):
               custom_assignment_path=a.custom_assignment,
               custom_idle_path=a.custom_idle,
               custom_routing_cost_path=a.custom_routing_cost,
+              custom_dispatcher_path=a.custom_dispatcher,
               machine_selection=a.machine_selection,
               static_warmup_days=a.static_warmup_days,
               amhs_settling_days=a.amhs_settling_days,

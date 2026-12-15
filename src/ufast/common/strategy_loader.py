@@ -78,6 +78,26 @@ _KIND_CONFIG = {
             "pick_target",
         ],
     },
+    "dispatching": {
+        "factory_names": [
+            "create_dispatching_strategy",
+            "create_strategy",
+            "get_strategy",
+            "load_strategy",
+        ],
+        "attribute_names": [
+            "DISPATCHING_STRATEGY",
+            "dispatching_strategy",
+            "strategy",
+        ],
+        "class_names": [
+            "DispatchingStrategy",
+            "Strategy",
+        ],
+        # a module-level priority_key function is looked up by its name in the file,
+        # before these entry points (production/dispatching/dispatcher.py)
+        "function_names": [],
+    },
     "routing_cost": {
         "factory_names": [
             "create_routing_cost_function",
@@ -134,6 +154,20 @@ def load_strategy(path: str, kind: str) -> Any:
     if kind not in _KIND_CONFIG:
         raise StrategyLoadError(f"Unsupported strategy kind: {kind}")
 
+    normalized, source = _load_source(path)
+    strategy = (_extract_strategy_from_module(source, kind)
+                if isinstance(source, ModuleType) else source)
+    if strategy is None:
+        raise StrategyLoadError(f"Failed to create the strategy object: {normalized}")
+    return strategy
+
+
+def load_strategy_source(path: str) -> Any:
+    """The module of a .py strategy file, or the object pickled in a .pkl / .pickle file."""
+    return _load_source(path)[1]
+
+
+def _load_source(path: str) -> tuple[str, Any]:
     normalized = os.path.abspath(os.path.expanduser(path))
     if not os.path.exists(normalized):
         # Look once more in the user strategy folder (<repo>/strategies/).
@@ -147,17 +181,11 @@ def load_strategy(path: str, kind: str) -> Any:
 
     ext = Path(normalized).suffix.lower()
     if ext == ".py":
-        module = _load_module_from_py(normalized)
-        strategy = _extract_strategy_from_module(module, kind)
-    elif ext in {".pkl", ".pickle"}:
+        return normalized, _load_module_from_py(normalized)
+    if ext in {".pkl", ".pickle"}:
         with open(normalized, "rb") as f:
-            strategy = pickle.load(f)
-    else:
-        raise StrategyLoadError("Only .py, .pkl, and .pickle files are supported.")
-
-    if strategy is None:
-        raise StrategyLoadError(f"Failed to create the strategy object: {normalized}")
-    return strategy
+            return normalized, pickle.load(f)
+    raise StrategyLoadError("Only .py, .pkl, and .pickle files are supported.")
 
 
 def _load_module_from_py(path: str) -> ModuleType:
