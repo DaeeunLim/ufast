@@ -98,9 +98,9 @@ def test_lots_in_the_fab_at_the_start_and_due_date_allowances_do_not_change(file
         assert round(lot.deadline_at - lot.release_at, 3) == allowance[lot.name]
 
 
-@pytest.mark.parametrize('bad', [0, -1.0, float('nan'), float('inf'), 'much'])
+@pytest.mark.parametrize('bad', [0, -1.0, float('nan'), float('inf'), 'much', '', None, 10 ** 400])
 def test_a_load_factor_that_is_not_a_positive_number_is_rejected(files, bad):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='load_factor must be a positive number'):
         check_load_factor(bad)
     with pytest.raises(ValueError):
         FileInstance(files, HORIZON, True, [], load_factor=bad)
@@ -109,15 +109,38 @@ def test_a_load_factor_that_is_not_a_positive_number_is_rejected(files, bad):
         run_ufast('no such dataset', 'no such rail', load_factor=bad)
 
 
+def test_a_load_factor_too_small_for_a_finite_release_interval_is_rejected(files):
+    with pytest.raises(ValueError, match='too small'):
+        FileInstance(files, HORIZON, True, [], load_factor=1e-306)
+    FileInstance(files, HORIZON, True, [], load_factor=0.001)        # a slow fab is fine
+
+
+def test_the_default_leaves_the_release_times_of_the_dataset_untouched(files):
+    # an order released every whole number of seconds keeps whole-number release times,
+    # so result files of a default run read exactly as before the option existed
+    for kw in ({}, {'load_factor': 1.0}, {'load_factor': 1}):
+        _instance, _wip, new = _lots(files, **kw)
+        hot = [lot.release_at for lot in new if lot.name == 'HotLot_3']
+        assert hot[:3] == [0, 120960, 241920] and all(type(t) is int for t in hot)
+
+
 def test_the_command_line_takes_a_positive_load_factor(capsys):
     from ufast.cosim.run import _build_arg_parser
     parser = _build_arg_parser()
     assert parser.parse_args([]).load_factor == 1.0
     assert parser.parse_args(['--load-factor', '1.2']).load_factor == 1.2
-    for bad in ('0', '-2', 'nan', 'much'):
+    for bad in ('0', '-2', 'nan', 'inf', 'much'):
         with pytest.raises(SystemExit):
             parser.parse_args(['--load-factor', bad])
         assert 'must be a positive number' in capsys.readouterr().err
+
+
+def test_the_command_line_hands_the_load_factor_to_the_run(monkeypatch):
+    import ufast.cosim.run as run
+    given = {}
+    monkeypatch.setattr(run, 'run_ufast', lambda *args, **kw: given.update(kw))
+    run._run_cli(run._build_arg_parser().parse_args(['dataset', 'rail', '--load-factor', '1.25']))
+    assert given['load_factor'] == 1.25
 
 
 def _run(tmp_path, monkeypatch, **kw):
@@ -149,11 +172,11 @@ def test_run_ufast_releases_lots_at_the_given_rate_and_records_it(tmp_path, monk
     assert 'load factor' not in out
     # one lot of each of the two regular products after 51.69 minutes
     assert _released(instance) == [51.69, 51.69]
-    fast, res_fast, name_fast, out_fast = _run(tmp_path, monkeypatch, load_factor=2.0)
-    assert res_fast['meta']['load_factor'] == 2.0 and '_lf2_' in name_fast
-    assert 'load factor=2' in out_fast
-    assert fast.load_factor == 2.0
-    assert _released(fast, 2.0) == [25.84, 25.84, 51.69, 51.69]
+    fast, res_fast, name_fast, out_fast = _run(tmp_path, monkeypatch, load_factor=2.5)
+    assert res_fast['meta']['load_factor'] == 2.5 and '_lf2p5_' in name_fast
+    assert 'load factor=2.5' in out_fast
+    assert fast.load_factor == 2.5
+    assert _released(fast, 2.5) == [20.68, 20.68, 41.35, 41.35]
     assert res_fast['production']['active'] == res['production']['active'] + 2
 
 

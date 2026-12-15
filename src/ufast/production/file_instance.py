@@ -9,10 +9,13 @@ from ufast.production.tools import get_interval, get_distribution, UniformDistri
 
 
 def check_load_factor(load_factor) -> float:
-    load_factor = float(load_factor)
-    if not (math.isfinite(load_factor) and load_factor > 0):
+    try:
+        value = float(load_factor)
+    except (TypeError, ValueError, OverflowError):
+        value = math.nan
+    if not (math.isfinite(value) and value > 0):
         raise ValueError(f"load_factor must be a positive number, not {load_factor!r}")
-    return load_factor
+    return value
 
 
 class FileInstance(Instance):
@@ -68,7 +71,12 @@ class FileInstance(Instance):
         for order in files['order.txt']:
             assert pieces == order['PIECES']
             first_release = 0
-            release_interval = get_interval(order['REPEAT'], order['RUNITS']) / self.load_factor
+            release_interval = get_interval(order['REPEAT'], order['RUNITS'])
+            if self.load_factor != 1.0:        # the default leaves the dataset's times as they are
+                release_interval = release_interval / self.load_factor
+                if not math.isfinite(release_interval):
+                    raise ValueError(f"load_factor {self.load_factor!r} is too small: the interval "
+                                     f"between releases of {order['LOT']} is not a finite time")
             relative_deadline = (date_time_parse(order['DUE']) - date_time_parse(order['START'])).total_seconds()
 
             for i in range(order['RPT#']):
