@@ -21,6 +21,7 @@ from ufast.route import RouteManager, SectionNodeBridge
 from ufast.route.logistics_logger import get_logistics_logger
 from ufast.common.fromto_parser import load_fromto
 from ufast.cosim.fromto_amhs import setup_fromto_amhs
+from ufast.cosim.idle_circulation import outer_ring
 from ufast.cosim.results import new_result_run_id, DEFAULT_RESULTS_DIR
 from ufast.cosim.vehicle import (VehicleSpec, load_vehicle_spec,
                                  add_vehicle_args, spec_from_args)
@@ -30,7 +31,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
                num_oht: int = 50, sim_duration_s: float = 3600.0,
                seed: int = 0, amhs_strategy: str = 'nearest',
                congestion_model: str = 'queue', congestion_alpha: float = 0.05,
-               idle_positioning: str = 'off', routing_model: str = 'off',
+               idle_positioning: str = 'circulate', routing_model: str = 'off',
                custom_routing_path: str = '', custom_assignment_path: str = '',
                custom_idle_path: str = '', custom_routing_cost_path: str = '',
                vehicle_spec: VehicleSpec = None,
@@ -75,6 +76,16 @@ def run_fromto(rail_file: str, fromto_file: str, *,
     if strict:
         report.raise_if_invalid()
 
+    # Idle OHTs circulate by default on the outermost rails of the layout. Where those
+    # rails do not form a one-way loop, idle OHTs stay parked.
+    circulation_ring = None
+    if idle_positioning == 'circulate':
+        circulation_ring = outer_ring(rm.network)
+        if circulation_ring is None:
+            log("[fromto] Idle circulation: the outermost rails of this layout do not "
+                "form a one-way loop, so idle OHTs stay parked (--idle off)")
+            idle_positioning = 'off'
+
     # ── AMHS layer (same engine as co-simulation) ──
     amhs, heap = setup_fromto_amhs(
         rm, bridge, vehicle_spec.kinematics(), fromto_data, num_oht,
@@ -83,7 +94,8 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         idle_positioning=idle_positioning, routing_model=routing_model,
         record_trajectory=viz, oht_footprint_mm=vehicle_spec.footprint_mm,
         line_speed_mm_s=vehicle_spec.line_speed_mm_s,
-        curve_speed_mm_s=vehicle_spec.curve_speed_mm_s)
+        curve_speed_mm_s=vehicle_spec.curve_speed_mm_s,
+        circulation_ring=circulation_ring)
     if handling:
         amhs.set_handling_time(vehicle_spec.load_time_s,
                                vehicle_spec.unload_time_s, seed=seed)
@@ -98,6 +110,10 @@ def run_fromto(rail_file: str, fromto_file: str, *,
             f"min {min(caps)} / max {max(caps)}")
     else:
         log(f"[fromto] congestion model: {congestion_model} (α={congestion_alpha})")
+    log(f"[fromto] Idle positioning: {idle_positioning}" + (
+        f" (outer ring of {len(circulation_ring)} nodes, up to "
+        f"{amhs.circulation_limit()} OHTs circulate at once)"
+        if circulation_ring else ""))
     log(f"[fromto] transport requests scheduled: {heap.pending_count():,}")
 
     from ufast.cosim.run import _inject_custom_strategies
@@ -105,6 +121,9 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         amhs, rm, bridge, routing=custom_routing_path,
         assignment=custom_assignment_path, idle_positioning=custom_idle_path,
         routing_cost=custom_routing_cost_path, tag='fromto')
+    if custom_idle_path and idle_positioning != 'on':
+        log("[fromto] --custom-idle is called only with --idle on; with --idle "
+            f"{idle_positioning} the file is loaded but not used")
 
     # ── next-event loop ──
     t0 = time.time()
@@ -207,8 +226,13 @@ def _build_arg_parser():
                         'blocking with deadlock resolution)')
     g.add_argument('--alpha', type=float, default=0.05,
                    help='congestion factor alpha (delay models)')
-    g.add_argument('--idle', choices=('off', 'on'), default='off',
-                   help='idle-vehicle repositioning')
+    g.add_argument('--idle', choices=('off', 'on', 'circulate'), default='circulate',
+                   help='idle-vehicle positioning: circulate keeps idle OHTs driving '
+                        'round the outermost rails of the layout, occupying the rail '
+                        '(with the queue congestion model at most half of the places '
+                        'on those rails; further idle OHTs park); off parks them where '
+                        'they delivered; on moves them one section at a time towards '
+                        'less occupied sections')
     g.add_argument('--routing', choices=('off', 'dynamic'), default='off',
                    help='congestion-reactive rerouting')
 

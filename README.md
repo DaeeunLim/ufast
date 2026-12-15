@@ -27,7 +27,8 @@ feeds back into production KPIs and vice versa.
   share the same rail parser, routing, and dispatch strategies. The
   logistics-only mode (`ufast-fromto`) runs on this same AMHS layer.
 - **Policy slots** — AMHS dispatch strategies (`fifo`, `nearest`, `same_section`,
-  `congestion`), idle-vehicle repositioning, congestion-aware dynamic routing,
+  `congestion`), idle-vehicle circulation on the outermost rails of the layout (default;
+  `--idle off` parks idle vehicles instead), congestion-aware dynamic routing,
   destination machine selection, and **custom strategy plugins** loadable from
   user `.py`/`.pkl` files (`--custom-assignment/-routing/-idle/-routing-cost`;
   drop them in `strategies/`, templates in `examples/`).

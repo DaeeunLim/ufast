@@ -15,7 +15,7 @@ new assignment/routing algorithm.
 |---|---|---|
 | `custom_assignment_example.py` | `AssignmentStrategy.select(target_section_id, idle_ohts, route_manager, bridge, vehicle_controller)` — assignment | OHT in the same section first → OHT with the lowest `bridge.estimate_section_route_cost()` → smallest section-id difference |
 | `custom_routing_example.py` | `RoutingStrategy.get_route(from_sec_id, to_sec_id, vehicle_controller)` — routing | BFS section route search over `next_sections` |
-| `custom_idle_positioning_example.py` | `IdlePositioningStrategy.plan_reposition(oht, current_time, current_node, ...)` — idle repositioning | 1-hop move to the least congested adjacent section that has a free buffer |
+| `custom_idle_positioning_example.py` | `IdlePositioningStrategy.plan_reposition(oht, current_time, current_node, ...)` — idle repositioning (called only with `--idle on`) | 1-hop move to the least congested adjacent section that has a free buffer |
 | `custom_routing_cost_example.py` | `compute_cost(move_time, raw_penalty, effective_penalty, section, from_node, to_node, default_cost, context)` — edge cost (called with keyword arguments) | Default formula with a 1.15x weight on CURVE plus an extra penalty for highly congested nodes |
 
 ## Usage context

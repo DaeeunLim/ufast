@@ -25,6 +25,7 @@ from ufast.production.dispatching.dispatcher import dispatcher_map
 from ufast.production.greedy import get_lots_to_dispatch_by_machine
 from ufast.production.randomizer import Randomizer
 from ufast.route import RouteManager, SectionNodeBridge
+from ufast.cosim.idle_circulation import outer_ring
 from ufast.route.logistics_logger import get_logistics_logger
 from ufast.cosim.instance import UFastInstance
 from ufast.cosim.amhs import AMHSExecutor
@@ -77,7 +78,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               vehicle_spec: VehicleSpec = None, congestion_alpha: float = 0.05,
               viz: bool = False, amhs_strategy: str = 'fifo',
               congestion_model: str = 'queue',
-              idle_positioning: str = 'off',
+              idle_positioning: str = 'circulate',
               routing_model: str = 'off',
               custom_routing_path: str = '',
               custom_assignment_path: str = '',
@@ -148,6 +149,16 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     # analysis, so it is disabled in ufast.
     get_logistics_logger().enabled = False
 
+    # Idle OHTs circulate by default on the outermost rails of the layout. Where those
+    # rails do not form a one-way loop, idle OHTs stay parked.
+    circulation_ring = None
+    if idle_positioning == 'circulate':
+        circulation_ring = outer_ring(rm.network)
+        if circulation_ring is None:
+            print("[U-FAST] Idle circulation: the outermost rails of this layout do not "
+                  "form a one-way loop, so idle OHTs stay parked (--idle off)")
+            idle_positioning = 'off'
+
     nodes = list(rm.network.nodes.keys())
     kin = vehicle_spec.kinematics()
     amhs = AMHSExecutor(rm, kin, num_oht, nodes,
@@ -160,7 +171,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
                         routing_model=routing_model,
                         oht_footprint_mm=vehicle_spec.footprint_mm,
                         line_speed_mm_s=vehicle_spec.line_speed_mm_s,
-                        curve_speed_mm_s=vehicle_spec.curve_speed_mm_s)
+                        curve_speed_mm_s=vehicle_spec.curve_speed_mm_s,
+                        circulation_ring=circulation_ring)
     amhs.measurement_start_time = warmup_policy.measurement_start_s
     if handling:
         amhs.set_handling_time(vehicle_spec.load_time_s,
@@ -176,7 +188,10 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               f"min {min(caps)} / max {max(caps)} (α unused)")
     else:
         print(f"[U-FAST] congestion model: {congestion_model} (α={congestion_alpha})")
-    print(f"[U-FAST] Idle positioning: {idle_positioning}")
+    print(f"[U-FAST] Idle positioning: {idle_positioning}" + (
+        f" (outer ring of {len(circulation_ring)} nodes, up to "
+        f"{amhs.circulation_limit()} OHTs circulate at once)"
+        if circulation_ring else ""))
     print(f"[U-FAST] OHT handling time: " + (
         f"load U{vehicle_spec.load_time_s} s, unload U{vehicle_spec.unload_time_s} s"
         if handling else "off"))
@@ -192,6 +207,9 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         amhs, rm, bridge, routing=custom_routing_path,
         assignment=custom_assignment_path, idle_positioning=custom_idle_path,
         routing_cost=custom_routing_cost_path, tag='U-FAST')
+    if custom_idle_path and idle_positioning != 'on':
+        print("[U-FAST] --custom-idle is called only with --idle on; with --idle "
+              f"{idle_positioning} the file is loaded but not used")
 
     # ── Production layer + seam ──
     # Plugins: CostPlugin (KPI) + machine activity recording (when viz)
@@ -206,8 +224,9 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
                             machine_selection=machine_selection,
                             warmup_policy=warmup_policy,
                             relocate_move=relocate_move)
-    # Schedule the first idle reposition tick (no-op when idle_positioning='off').
+    # Schedule the first idle reposition tick (no-op unless idle_positioning='on').
     amhs.schedule_first_reposition(0.0)
+    amhs.schedule_circulation_start(warmup_policy.static_warmup_s)
     disp = dispatcher_map[dispatcher]
     print(f"[U-FAST] production: machines {len(instance.machines)} / lots {len(instance.dispatchable_lots)}")
 
@@ -346,8 +365,13 @@ def _build_arg_parser():
                         'reproduction), off (free-flow)')
     g.add_argument('--alpha', type=float, default=0.05,
                    help='congestion factor alpha')
-    g.add_argument('--idle', choices=('off', 'on'), default='off',
-                   help='idle-vehicle repositioning')
+    g.add_argument('--idle', choices=('off', 'on', 'circulate'), default='circulate',
+                   help='idle-vehicle positioning: circulate keeps idle OHTs driving '
+                        'round the outermost rails of the layout, occupying the rail '
+                        '(with the queue congestion model at most half of the places '
+                        'on those rails; further idle OHTs park); off parks them where '
+                        'they delivered; on moves them one section at a time towards '
+                        'less occupied sections')
     g.add_argument('--routing', choices=('off', 'dynamic'), default='off',
                    help='congestion-reactive rerouting')
     g.add_argument('--machine-selection', choices=('exact', 'nearest'),

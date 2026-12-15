@@ -38,6 +38,17 @@ class ResultPathTests(unittest.TestCase):
         self.assertEqual(os.path.dirname(path), expected_dir)
         self.assertTrue(path.endswith("HVLM_60d_100oht_a0.05_fifo_fifo_sl_s0.json"))
 
+    def test_auto_path_names_the_idle_positioning_unless_it_is_circulation(self):
+        for mode in ("production", "fromto"):
+            for idle, part in (("circulate", None), ("off", "_idleoff_"), ("on", "_idleon_")):
+                meta = {"mode": mode, "run_id": "r", "seed": 0, "idle_positioning": idle,
+                        "congestion_model": "queue"}
+                name = os.path.basename(auto_result_path("results", meta))
+                if part is None:
+                    self.assertNotIn("_idle", name)
+                else:
+                    self.assertIn(part, name)
+
     def test_save_results_creates_run_directory(self):
         meta = {
             "mode": "production",

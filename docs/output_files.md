@@ -16,14 +16,14 @@ reproducing a run is in these files.
   ```
 
   Congestion model abbreviations: `queue` (as is), `section_local`→`sl`, `global_tip`→`gt`,
-  `off`→`no`. Extra options are appended only when they differ from the default: `_idleon` (idle
-  repositioning), `_rdyn` (dynamic routing), `_ms<machine-selection>` (e.g. `_msnearest`),
+  `off`→`no`. Extra options are appended only when they differ from the default: `_idleoff` /
+  `_idleon` (idle positioning other than circulation), `_rdyn` (dynamic routing), `_ms<machine-selection>` (e.g. `_msnearest`),
   `_sw<days>` (static warm-up), `_as<days>` (AMHS settling).
   Fractional days are written like `0p2`.
 - **Base name (logistics-only)**
 
   ```
-  fromto_<rail>_<FromTo>_<seconds>s_<OHT count>oht_<strategy>_<congestion model>_s<seed>
+  fromto_<rail>_<FromTo>_<seconds>s_<OHT count>oht_<strategy>_<congestion model>[_idleoff|_idleon]_s<seed>
   e.g. fromto_case1_case1_Fromto_3600s_50oht_nearest_queue_s0
   ```
 
@@ -49,7 +49,7 @@ perspectives (production, equipment, logistics).
 | `meta` | • run mode (`mode`: `production` / `fromto`), `run_id`, (fromto) `engine`<br>• input paths: `dataset_dir`, `rail_file`, (fromto) `fromto_file` and their short names<br>• experiment conditions: `days` or `sim_duration_s`, `num_oht`, `seed`, `alpha`<br>• all policy slots: `dispatcher`, `amhs_strategy` (`strategy` for fromto), `congestion_model`, `idle_positioning`, `routing_model`, `machine_selection`<br>• warm-up: `static_warmup_days`, `amhs_settling_days`, `measurement_start_days`<br>• **`vehicle`**: full vehicle specification — `length_mm`, `headway_mm`, `footprint_mm`, `max_speed_mm_s`, `accel_mm_s2`, `decel_mm_s2`, `line_speed_mm_s`, `curve_speed_mm_s`, `source` (file/flag origin)<br>• `wall_time_s`, `sim_time_days` (or `sim_time_s`), `dispatch_steps` (or `events_processed`)<br>This block alone is enough to reproduce the same run. |
 | `production` (co-simulation) | • `completed`: number of completed lots **cumulative over the whole run** (for measurement-window statistics count directly from `done_at` in `_lots.csv`), `active`: lots in progress<br>• transport counts: `transport_count` (actual AMHS transports), `static_transport_count` / `static_transport_time_s` (static warm-up transports), `skipped_transport` (families not mapped to the rail), `same_node_transport`, `reserved_transport`, `preassigned_machine`<br>• `by_lot_type`: per lot type (`Lot_3`, `HotLot_3` …) throughput, mean/median cycle time, on-time rate, waiting/processing/transport time<br>• `by_category`: the same aggregation per priority category (Regular / Hot / SuperHot) |
 | `equipment` (co-simulation) | • measurement window: `measurement_start_s` ~ `measurement_end_s`, tool count<br>• `busy_time_s`, `setup_time_s`, `utilization_pct`<br>• starvation decomposition (an interval runs from the end of processing to the start of the next processing on the same tool and counts only if longer than 0 s; it is 0 s, and not counted, when a lot was already waiting — also possible with `--relocate-move on` when that lot sits at the tool's own node): total time and count, **`transport_blocked_starvation_s` / `_pct`** (starvation that would not have occurred with instantaneous transport), `upstream_starvation_s` (attributed to upstream production), mean, p95, max<br>• breakdown/PM: `breakdown_time_s`, `pm_time_s`<br>• `by_family`: busy/starvation/breakdown breakdown per tool family |
-| `amhs` | • job counts: `total_requested_jobs`, `total_jobs` (completed)<br>• times: `avg_free_flow_s`, `avg_transport_s`, `avg_empty_travel_s`, `avg_loaded_travel_s`, `avg_delivery_s` (request→delivery), `avg_oht_wait_s` (waiting for assignment)<br>• quantiles: `delivery_{p50,p95,p99,max}_s`, `transport_{p50,p95,p99,max}_s`<br>• `avg_congestion_factor` (transport/free-flow), `avg_utilization` (fleet utilisation), `max_queue`, `max_node_inflight` (maximum simultaneous section occupancy)<br>• queue (blocking) model only: `blocked_events`, `blocked_time_s`, `deadlock_forced`; per-section `blocked_by_section`, `blocked_time_by_section` (blocking heatmap data; empty dict for the other models)<br>• `reposition_count`, `oht_count`, `congestion_alpha` |
+| `amhs` | • job counts: `total_requested_jobs`, `total_jobs` (completed)<br>• times: `avg_free_flow_s`, `avg_transport_s`, `avg_empty_travel_s`, `avg_loaded_travel_s`, `avg_delivery_s` (request→delivery), `avg_oht_wait_s` (waiting for assignment)<br>• quantiles: `delivery_{p50,p95,p99,max}_s`, `transport_{p50,p95,p99,max}_s`<br>• `avg_congestion_factor` (transport/free-flow), `avg_utilization` (fleet utilisation), `max_queue`, `max_node_inflight` (maximum simultaneous section occupancy)<br>• queue (blocking) model only: `blocked_events`, `blocked_time_s`, `deadlock_forced`; per-section `blocked_by_section`, `blocked_time_by_section` (blocking heatmap data; empty dict for the other models). These count transports only, including a circulating vehicle from the moment it is given a transport; the waits of circulating idle vehicles are in `cruise_blocked_events`, `cruise_blocked_time_s`<br>• `reposition_count`, `cruise_legs` (idle-circulation legs started; a leg ends at the next corner of the outer ring, and the first leg of a vehicle and its leg after a delivery include the way onto the ring), `circulation_limit` (how many vehicles may circulate at once: half of the places on the ring with the queue model, the fleet size with the other congestion models; 0 when idle vehicles do not circulate), `oht_count`, `congestion_alpha` |
 | `transport` (logistics-only) | `lots_generated` (number of requests), `lots_completed`, `completion_rate`, `oht_count`, `oht_final_status`. Replaces `production`/`equipment`; the `amhs` block is the same as in co-simulation. |
 
 `ufast-analyze [json]` reads this JSON and prints a console report (with no argument it uses the
@@ -70,7 +70,9 @@ A suffix is appended to the same base name as the JSON. All times are simulation
 
 A log bundling per-trip section entry times and coordinates, initial OHT positions, tool busy
 intervals and KPI snapshots. `ufast.viz.rerun_replay.show_run(rail, trajectories)` replays the
-vehicle movements and KPI time series in the Rerun viewer.
+vehicle movements and KPI time series in the Rerun viewer. Only transports are recorded: the
+legs that idle vehicles drive while circulating are not in the log, so the replay shows a vehicle at
+its last delivery point until its next transport starts.
 
 ## 6. Multi-seed aggregation (`ufast-aggregate`)
 

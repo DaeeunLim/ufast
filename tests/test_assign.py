@@ -122,7 +122,8 @@ def test_case1_no_instant_delivery_between_different_nodes():
         AMHSExecutor.on_arrive = orig
         R.DEFAULT_RESULTS_DIR = old
 
-    moved = [j for j in jobs if j.from_node != j.to_node]
+    # idle-circulation legs also arrive through on_arrive; they are not deliveries
+    moved = [j for j in jobs if not j.cruise and j.from_node != j.to_node]
     assert len(moved) > 100
     assert [j for j in moved if j.dur <= 0.0 or j.free_flow <= 0.0] == []
     assert all(j.dur >= j.free_flow - 1e-9 for j in moved)

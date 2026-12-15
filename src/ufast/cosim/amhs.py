@@ -45,6 +45,7 @@ from ufast.route import (
     Dispatcher, SectionNodeBridge,
     NearestIdleStrategy, SameSectionFirstStrategy, CongestionAwareStrategy,
 )
+from ufast.cosim.idle_circulation import ring_stops
 from ufast.common.strategy_loader import (
     invoke_assignment_strategy,
     invoke_idle_positioning_strategy,
@@ -74,6 +75,10 @@ class OHT:
         self.time_enter_current_section: float = 0.0  # for viewer position interpolation
         self.status = "IDLE"     # IDLE / ASSIGNED / LOADED — compatible with Dispatcher
         self.busy = False        # internal compatibility flag
+        # idle circulation — stays "IDLE" for the Dispatcher while driving the loop
+        self.cruising = False
+        self.deferred_job: Optional["TransportJob"] = None   # taken at the next section boundary
+        self.circ_pos: Optional[int] = None    # ring position at the end of the cruise leg
 
     def __repr__(self):
         return f"OHT({self.name}@sec{self.current_section_id}/{self.current_node})"
@@ -114,6 +119,7 @@ class TransportJob:
         self.loaded_actual = 0.0         # actual after pickup (with congestion)
         self.wait = 0.0
         self.count_for_stats = True
+        self.cruise = False              # idle-circulation leg (lot is None, not a transport)
         # trajectory compatibility — the two legs' node_paths, kept separate since the atomic era
         self.empty_path: List[str] = []
         self.loaded_path: List[str] = []
@@ -179,6 +185,21 @@ class RepositionTickEvent:
         self.executor.tick_reposition(self.timestamp)
 
 
+class CirculationStartEvent:
+    """Sends every idle OHT to the outer ring."""
+
+    __slots__ = ('timestamp', 'executor', 'machines', 'lots')
+
+    def __init__(self, timestamp: float, executor: "AMHSExecutor"):
+        self.timestamp = timestamp
+        self.executor = executor
+        self.machines: List = []
+        self.lots: List = []
+
+    def handle(self, instance):
+        self.executor.start_circulation(self.timestamp)
+
+
 class DeadlockCheckEvent:
     """'queue' model only — periodic deadlock check while any OHT is blocked."""
 
@@ -198,6 +219,8 @@ class AMHSExecutor:
     """Finite OHT pool + section transition events + dynamic slowdown model."""
 
     DISPATCH_STRATEGIES = ('fifo', 'nearest', 'same_section', 'congestion')
+
+    total_cruise_legs = 0
 
     # Congestion model — traversal-time correction applied at each section transition.
     #   'off'           : no correction (c=1, free-flow only).
@@ -227,6 +250,11 @@ class AMHSExecutor:
     #              pathfinder finds congestion-avoiding routes. Cost explodes (not
     #              recommended at production scale).
     ROUTING_MODELS = ('off', 'dynamic')
+    # idle-vehicle positioning: 'on' and 'spread' are the same one-hop spreading
+    IDLE_POSITIONING = ('off', 'on', 'spread', 'circulate')
+    # Share of the places on the outer ring that circulating idle OHTs may take up.
+    # An idle OHT that finds the ring this full parks where it is, as with 'off'.
+    CIRCULATION_FILL = 0.5
 
     def __init__(self, route_manager, kinematics, num_oht: int,
                  oht_start_nodes: List[str],
@@ -241,8 +269,28 @@ class AMHSExecutor:
                  routing_model: str = 'off',
                  oht_footprint_mm: float = 909.0,
                  line_speed_mm_s: float = 5000.0,
-                 curve_speed_mm_s: float = 1000.0):
+                 curve_speed_mm_s: float = 1000.0,
+                 circulation_ring: Optional[List[str]] = None):
         self.rm = route_manager
+        self._cruise_routes: Dict[Tuple[str, int], tuple] = {}   # cruise legs, cached
+        # Outermost one-way loop of the layout (idle_circulation.outer_ring), the stops
+        # where a cruise leg ends, and each ring node's first position on the ring.
+        self.circulation_ring: List[str] = list(circulation_ring or [])
+        ring = self.circulation_ring
+        rails = {(l.from_node, l.to_node) for l in route_manager.network.links}
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            if (a, b) not in rails:
+                raise ValueError(
+                    f"circulation_ring is not a loop of rails: no rail from {a!r} to {b!r}")
+        self._circulating = False                 # set by start_circulation
+        self._circ_stops = (ring_stops(self.circulation_ring, self.rm.network)
+                            if self.circulation_ring else [])
+        self._circ_first: Dict[str, int] = {}
+        for i, node in enumerate(self.circulation_ring):
+            self._circ_first.setdefault(node, i)
+        self._circ_entry: Dict[str, Tuple[Optional[int], List[str]]] = {}
+        self._circ_limit: Optional[int] = None    # see circulation_limit
+        self._cruising_count = 0
         self.bridge = bridge
         self.kin = kinematics
         self.congestion_alpha = congestion_alpha
@@ -265,11 +313,16 @@ class AMHSExecutor:
                 f"unknown routing_model: {routing_model!r} "
                 f"(expected one of {self.ROUTING_MODELS})")
         self.routing_model = routing_model
+        if idle_positioning not in self.IDLE_POSITIONING:
+            raise ValueError(
+                f"unknown idle_positioning: {idle_positioning!r} "
+                f"(expected one of {self.IDLE_POSITIONING})")
 
         # ── Idle vehicle positioning ──
         # 'off'         : disabled — IDLE OHTs stay in the section they arrived in.
         # 'spread'      : 1-hop move to the adjacent section with fewer inflight OHTs.
         #                 Simplified version of reposition_idle_ohts from fromto-mode legacy.
+        # 'circulate'   : IDLE OHTs keep driving the outer ring and occupy the rail.
         self.idle_positioning = idle_positioning
         self.reposition_interval_s = reposition_interval_s
         self.reposition_per_tick = reposition_per_tick
@@ -313,6 +366,9 @@ class AMHSExecutor:
         self._deadlock_check_pending = False
         self.total_blocked_events = 0
         self.total_blocked_time = 0.0
+        # waits of circulating idle OHTs, kept apart from the waits of transports
+        self.cruise_blocked_events = 0
+        self.cruise_blocked_time = 0.0
         self.deadlock_forced = 0
         # per-section blocking statistics — for the blocking heatmap (filled in queue mode only)
         self.blocked_by_section: Dict[int, int] = {}
@@ -400,7 +456,7 @@ class AMHSExecutor:
 
         # Adjacency graph + first reposition tick — scheduling is possible once instance is injected.
         # (instance is still None here — deferred until request_transport is first called.)
-        if self.idle_positioning != 'off':
+        if self.idle_positioning not in ('off', 'circulate'):
             self._build_adjacency()
 
     def set_handling_time(self, load_time_s: Tuple[float, float],
@@ -626,6 +682,11 @@ class AMHSExecutor:
         if self.idle:
             oht = self._pop_idle(job)
             if oht is not None:
+                if oht.cruising:
+                    oht.deferred_job = job
+                    if oht.name in self._blocked_since:
+                        self._turn_waiting_cruiser(oht, request_time)
+                    return
                 self._assign(oht, job, request_time)
                 return
         self.pending.append(job)
@@ -804,6 +865,23 @@ class AMHSExecutor:
         """
         self._update_busy_time(t)
 
+        # A circulating OHT that has been given a job turns into the first section of
+        # the job's route here, so that it enters it through the capacity check below
+        # (or by force, when it is let through to resolve a deadlock).
+        if oht.deferred_job is not None and getattr(job, 'cruise', False):
+            node = self.bridge.get_entry_node(job.section_path[next_idx])
+            first = self._job_first_section(node, oht.deferred_job) if node else None
+            if first is not None and first == job.section_path[next_idx - 1]:
+                # the route starts in the section the OHT is in: take the job here
+                oht.current_node = node
+                self._remove_inflight(first, oht_name=oht.name)
+                self._take_deferred_job(oht, t)
+                self._wake_waiters(first, t)
+                return
+            if first is not None and first != job.section_path[next_idx]:
+                job.section_path = job.section_path[:next_idx] + [first]
+                job.section_durations = job.section_durations[:next_idx] + [0.0]
+
         prev_sec = job.section_path[next_idx - 1]
         new_sec = job.section_path[next_idx]
 
@@ -814,9 +892,12 @@ class AMHSExecutor:
                 self._waiting[new_sec].append((oht, job, next_idx))
                 self._blocked_since[oht.name] = (new_sec, t)
                 if t >= self.measurement_start_time:
-                    self.total_blocked_events += 1
-                    self.blocked_by_section[new_sec] = \
-                        self.blocked_by_section.get(new_sec, 0) + 1
+                    if getattr(job, 'cruise', False) and oht.deferred_job is None:
+                        self.cruise_blocked_events += 1
+                    else:
+                        self.total_blocked_events += 1
+                        self.blocked_by_section[new_sec] = \
+                            self.blocked_by_section.get(new_sec, 0) + 1
                 self._schedule_deadlock_check(t)
                 return
 
@@ -836,6 +917,18 @@ class AMHSExecutor:
         oht.current_section_id = new_sec
         oht.time_enter_current_section = t  # for viewer interpolation
         job.current_idx = next_idx
+
+        # A circulating OHT takes its assigned job here, starting from this section.
+        if getattr(job, 'cruise', False):
+            entry = self.bridge.get_entry_node(new_sec)
+            if entry:
+                oht.current_node = entry
+            if oht.deferred_job is not None:
+                # _assign counts the OHT into the first section of its route again
+                self._remove_inflight(new_sec, oht_name=oht.name)
+                self._take_deferred_job(oht, t)
+                self._wake_waiters(new_sec, t)    # in case that route starts elsewhere
+                return
 
         # state transition on entering the pickup section
         if next_idx == job.pickup_idx and oht.status == "ASSIGNED":
@@ -861,10 +954,16 @@ class AMHSExecutor:
     def on_arrive(self, instance, oht: OHT, job: TransportJob, t: float):
         """Traversal of the last section finished — delivery complete + OHT recycled."""
         self._update_busy_time(t)
+        if getattr(job, 'cruise', False):
+            self._on_cruise_arrive(oht, job, t)
+            return
         # Release the last section's occupancy (an OHT that goes idle after arrival is
-        # assumed to occupy nothing — consistent with the +1 again at _assign)
+        # assumed to occupy nothing — consistent with the +1 again at _assign). Under
+        # idle circulation the OHT drives on from here, so it keeps its place.
         last_sec = job.section_path[job.current_idx]
-        self._remove_inflight(last_sec, now=t, oht_name=oht.name)
+        stays = self.idle_positioning == 'circulate' and self._circulating
+        if not stays:
+            self._remove_inflight(last_sec, now=t, oht_name=oht.name)
 
         job.dur = t - job.assignment_time
         if job.count_for_stats and job.lot is not None:
@@ -927,9 +1026,17 @@ class AMHSExecutor:
 
         # if jobs are pending, assign the next one immediately
         if self.pending:
+            if stays:
+                # _assign counts the OHT into the first section of its route again
+                self._remove_inflight(last_sec, oht_name=oht.name)
             self._assign(oht, self.pending.popleft(), t)
+            if stays:
+                self._wake_waiters(last_sec, t)   # in case that route starts elsewhere
         else:
             self.idle.append(oht)
+            if stays:
+                oht.circ_pos = None   # back to the ring by the shortest route
+                self._start_cruise(oht, t, held=last_sec)
 
     # ── Custom strategy plugin registration ─────────
     def set_custom_strategies(self, *,
@@ -987,11 +1094,21 @@ class AMHSExecutor:
         while q and self.section_inflight.get(sec, 0) < cap:
             oht, job, next_idx = q.popleft()
             _, since = self._blocked_since.pop(oht.name, (sec, now))
-            if now >= self.measurement_start_time:
-                self.total_blocked_time += now - since
-                self.blocked_time_by_section[sec] = \
-                    self.blocked_time_by_section.get(sec, 0.0) + (now - since)
+            self._count_blocked_time(oht, job, sec, since, now)
             self.on_section_enter(self.instance, oht, job, next_idx, now)
+
+    def _count_blocked_time(self, oht: OHT, job: TransportJob, sec: int,
+                            since: float, now: float):
+        """Book a finished wait. A circulating OHT waits as an idle vehicle until it
+        is given a job; from then on its waits are those of a transport."""
+        if now < self.measurement_start_time:
+            return
+        if getattr(job, 'cruise', False) and oht.deferred_job is None:
+            self.cruise_blocked_time += now - since
+        else:
+            self.total_blocked_time += now - since
+            self.blocked_time_by_section[sec] = \
+                self.blocked_time_by_section.get(sec, 0.0) + (now - since)
 
     def _schedule_deadlock_check(self, now: float):
         if self._deadlock_check_pending or self.instance is None:
@@ -1089,12 +1206,183 @@ class AMHSExecutor:
         if entry is None:
             return
         oht, job, next_idx = entry
-        if t >= self.measurement_start_time:
-            self.total_blocked_time += t - since
-            self.blocked_time_by_section[target] = \
-                self.blocked_time_by_section.get(target, 0.0) + (t - since)
+        self._count_blocked_time(oht, job, target, since, t)
         self.deadlock_forced += 1
         self.on_section_enter(self.instance, oht, job, next_idx, t, force=True)
+
+    # ── Idle circulation ─────────────────────────────
+    def schedule_circulation_start(self, at_time: float):
+        if self.idle_positioning != 'circulate' or self.instance is None:
+            return
+        self.instance.add_event(CirculationStartEvent(at_time, self))
+
+    def start_circulation(self, now: float):
+        """Send the idle OHTs to the outer ring, as many as circulation_limit allows."""
+        self._update_busy_time(now)
+        self._circulating = True
+        for oht in list(self.idle):
+            if not oht.cruising:
+                self._start_cruise(oht, now)
+
+    def circulation_limit(self) -> int:
+        """How many OHTs may circulate at once: a share of the places on the ring.
+
+        More circulating OHTs than the ring has places would bring the whole layout to
+        a standstill, so the rest stay parked. Only the queue model has places.
+        """
+        if self._circ_limit is None:
+            self._circ_limit = self._num_oht
+            if self.congestion_model == 'queue':
+                ring = self.circulation_ring
+                on_ring = set(self._split_node_path_by_section(ring + ring[:1])[0])
+                places = sum(self.section_capacity.get(sec, 1) for sec in on_ring)
+                self._circ_limit = max(1, int(self.CIRCULATION_FILL * places))
+        return self._circ_limit
+
+    def _ring_entry(self, node: str) -> Tuple[Optional[int], List[str]]:
+        """(ring position, node path to it) of the ring node that is nearest by route."""
+        at = self._circ_first.get(node)
+        if at is not None:
+            return at, []
+        entry = self._circ_entry.get(node)
+        if entry is None:
+            found = self.rm.pathfinder.cost_search(node, list(self._circ_first),
+                                                   context="AMHS_ROUTE")
+            entry, best = (None, []), float('inf')
+            for target, idx in self._circ_first.items():
+                cost, _dist, path = found.get(target, (best, 0.0, []))
+                if len(path) >= 2 and cost < best:
+                    entry, best = (idx, path), cost
+            self._circ_entry[node] = entry
+        return entry
+
+    def _cruise_leg(self, oht: OHT):
+        """(nodes, sections, durations, end position) of the OHT's next cruise leg.
+
+        On the ring a leg follows the ring's own rails to the next stop, so a cruising
+        OHT never cuts through the inside of the fab. An OHT that is off the ring (at
+        the start, or after a delivery) first takes the shortest route onto it.
+        """
+        ring = self.circulation_ring
+        start, approach = oht.circ_pos, []
+        if start is None:
+            start, approach = self._ring_entry(oht.current_node)
+            if start is None:
+                return None
+        key = (oht.current_node, start)
+        leg = self._cruise_routes.get(key)
+        if leg is None:
+            end = next((s for s in self._circ_stops if s > start), self._circ_stops[0])
+            span = (end - start) % len(ring) or len(ring)
+            nodes = approach[:-1] + [ring[(start + k) % len(ring)] for k in range(span + 1)]
+            leg = (nodes, *self._split_node_path_by_section(nodes), end)
+            self._cruise_routes[key] = leg
+        return leg
+
+    def _start_cruise(self, oht: OHT, now: float, held: Optional[int] = None):
+        """Drive to the next stop on the ring. The OHT stays in the idle pool and can be assigned.
+
+        ``held`` is the section the OHT still occupies when one cruise leg follows
+        another. It keeps that place and enters the next section through the normal
+        capacity check, like any moving OHT. A parked OHT (held is None) occupies
+        nothing and joins its section the way a newly assigned OHT does.
+        """
+        leg = self._cruise_leg(oht) if self.circulation_ring else None
+        if not oht.cruising and self._cruising_count >= self.circulation_limit():
+            leg = None
+        if not leg or not leg[1]:
+            # the ring is as full as it may get, or there is no route to it from here:
+            # remain parked, like idle_positioning='off'
+            if oht.cruising:
+                self._cruising_count -= 1
+            oht.cruising = False
+            if held is not None:
+                self._remove_inflight(held, now=now, oht_name=oht.name)
+            return
+        nodes, secs, durs, oht.circ_pos = leg
+        job = TransportJob(None, oht.current_node, nodes[-1], now, lambda dt, dur: None)
+        job.cruise = True
+        job.count_for_stats = False
+        job.assignment_time = now
+        job.section_path = secs
+        job.section_durations = durs
+        job.node_path = nodes
+        job.free_flow = sum(durs)
+        job.current_idx = 0
+        if not oht.cruising:
+            self._cruising_count += 1
+        oht.cruising = True
+        self.total_cruise_legs += 1
+        if held is not None and held != secs[0]:
+            # the leg starts in the next section: wait for room there, holding this one
+            job.section_path = [held] + secs
+            job.section_durations = [0.0] + durs
+            self.on_section_enter(self.instance, oht, job, 1, now)
+            return
+        if held is None:
+            self._add_inflight(secs[0], oht_name=oht.name)
+        next_t = now + durs[0] * self._congestion_multiplier(secs[0])
+        if len(secs) == 1:
+            self.instance.add_event(ArriveEvent(next_t, self, oht, job))
+        else:
+            self.instance.add_event(
+                SectionEnterEvent(next_t, self, oht, job, next_idx=1))
+
+    def _job_first_section(self, node: str, job: TransportJob) -> Optional[int]:
+        """First section of the route that _assign builds for ``job`` from ``node``."""
+        secs = self._route(node, job.from_node)[1] or self._route(job.from_node, job.to_node)[1]
+        return secs[0] if secs else None
+
+    def _take_deferred_job(self, oht: OHT, t: float):
+        job = oht.deferred_job
+        oht.deferred_job = None
+        oht.cruising = False
+        self._cruising_count -= 1
+        oht.circ_pos = None
+        self._assign(oht, job, t)
+
+    def _turn_waiting_cruiser(self, oht: OHT, t: float):
+        """A circulating OHT that is given a job while it waits for room on the ring
+        waits for the first section of the job's route instead."""
+        target, since = self._blocked_since[oht.name]
+        entry = next((e for e in self._waiting[target] if e[0] is oht), None)
+        if entry is None:
+            return
+        node = self.bridge.get_entry_node(target)
+        first = self._job_first_section(node, oht.deferred_job) if node else None
+        if first is None or first == target:
+            return
+        self._waiting[target].remove(entry)
+        del self._blocked_since[oht.name]
+        if t >= self.measurement_start_time:
+            self.cruise_blocked_time += t - since      # waited as an idle vehicle so far
+        self.on_section_enter(self.instance, oht, entry[1], entry[2], t)
+
+    def _on_cruise_arrive(self, oht: OHT, job: TransportJob, t: float):
+        """End of a cruise leg: the OHT keeps its section and goes on, or takes its job."""
+        held = job.section_path[job.current_idx]
+        oht.current_node = job.to_node
+        oht.current_section_id = held
+        oht.time_enter_current_section = t
+        if oht.deferred_job is None:
+            self._start_cruise(oht, t, held=held)
+            return
+        first = self._job_first_section(oht.current_node, oht.deferred_job)
+        if first is None or first == held:
+            # _assign counts the OHT into the first section of its route again
+            self._remove_inflight(held, oht_name=oht.name)
+            self._take_deferred_job(oht, t)
+            self._wake_waiters(held, t)
+        else:
+            # the job's route starts in the next section: enter it like any moving OHT,
+            # holding this one meanwhile; the job is taken on entry
+            hop = TransportJob(None, oht.current_node, oht.current_node, t,
+                               lambda dt, dur: None)
+            hop.cruise = True
+            hop.count_for_stats = False
+            hop.section_path = [held, first]
+            hop.section_durations = [0.0, 0.0]
+            self.on_section_enter(self.instance, oht, hop, 1, t)
 
     # ── Idle vehicle positioning ─────────────────────
     def _build_adjacency(self):
@@ -1115,7 +1403,7 @@ class AMHSExecutor:
 
     def schedule_first_reposition(self, now: float):
         """First call after instance injection. Registers the first RepositionTickEvent on the queue."""
-        if self.idle_positioning == 'off' or self.instance is None:
+        if self.idle_positioning in ('off', 'circulate') or self.instance is None:
             return
         self.instance.add_event(RepositionTickEvent(
             now + self.reposition_interval_s, self))

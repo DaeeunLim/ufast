@@ -21,7 +21,7 @@ ufast-run dataset/HVLM dataset/SMAT2022.rail --days 7 --custom-assignment my_ass
 |---|---|---|---|
 | OHT assignment | `--custom-assignment` | `select(target_section_id, idle_ohts, route_manager, bridge, vehicle_controller)` → OHT or `None` | `examples/custom_assignment_example.py` |
 | Routing | `--custom-routing` | `get_route(from_sec_id, to_sec_id, vehicle_controller)` → list of section ids or `None` | `examples/custom_routing_example.py` |
-| Idle repositioning | `--custom-idle` | `plan_reposition(oht, current_time, current_node, ...)` → target section or `None` | `examples/custom_idle_positioning_example.py` |
+| Idle repositioning (called only with `--idle on`) | `--custom-idle` | `plan_reposition(oht, current_time, current_node, ...)` → target section or `None` | `examples/custom_idle_positioning_example.py` |
 | Route-search edge cost | `--custom-routing-cost` | `compute_cost(move_time, raw_penalty, effective_penalty, section, from_node, to_node, default_cost, context)` (keyword arguments) → cost (float) | `examples/custom_routing_cost_example.py` |
 
 Returning `None` (or an empty list / a negative value / raising an exception) falls back to the

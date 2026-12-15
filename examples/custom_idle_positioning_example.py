@@ -8,7 +8,8 @@ Return rules:
   2) target node: "N_..." or a route_manager node string
   3) section path: [123, 124, 125]
   4) dict: {"target_section_id": 123} or {"path": [123, 124]}
-- Returning None falls back to the built-in default idle positioning.
+- Returning None falls back to the built-in one-section move of --idle on.
+- The strategy is called only when the run uses --idle on.
 """
 
 

@@ -53,6 +53,7 @@ def setup_fromto_amhs(
     oht_footprint_mm: float = 909.0,
     line_speed_mm_s: float = 5000.0,
     curve_speed_mm_s: float = 1000.0,
+    circulation_ring=None,
 ) -> Tuple[AMHSExecutor, HeapInstance]:
     """Initialise an AMHSExecutor + HeapInstance for a fromto simulation.
 
@@ -82,9 +83,11 @@ def setup_fromto_amhs(
         oht_footprint_mm=oht_footprint_mm,
         line_speed_mm_s=line_speed_mm_s,
         curve_speed_mm_s=curve_speed_mm_s,
+        circulation_ring=circulation_ring,
     )
     amhs.instance = heap   # inject HeapInstance in place of UFastInstance
     amhs.schedule_first_reposition(0.0)
+    amhs.schedule_circulation_start(0.0)
 
     # ── Schedule fromto events ───────────────────────────
     _schedule_all(fromto_data, eq_to_node, amhs, heap, sim_duration, job_counter=[0])

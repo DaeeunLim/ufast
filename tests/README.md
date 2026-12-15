@@ -2,7 +2,7 @@
 
 ## Role
 
-A lightweight regression test suite (54 cases, a few seconds) that protects the core KPI
+A lightweight regression test suite (about 120 cases, about 20 seconds) that protects the core KPI
 calculations, the result-saving conventions, the input parsers and the behaviour of the queue
 (blocking) model. Instead of heavy simulations it is designed to run quickly with
 `SimpleNamespace` dummy objects and zero-day smoke runs.
@@ -18,6 +18,7 @@ Python 3.10·3.13 matrix.
 | `test_result_paths.py` | File-name and directory conventions of `cosim/results` — grouping under `results/<run_id>/`, the `HVLM_60d_100oht_a0.05_fifo_fifo_sl_s0.json` format, preservation of `meta.run_id` |
 | `test_ufast_smoke.py` | (1) `requirements.txt` is UTF-8 and includes numpy/scipy (2) `run_ufast` zero-day smoke run — machine loading, comparison table output (3) `strategy_loader` return-value normalisation |
 | `test_queue_model.py` | Capacity-constrained queue model — section capacity calculation, FIFO entry blocking/wake-up, wait-for cycle deadlock detection (victim independent of `PYTHONHASHSEED`) and forced-entry accounting |
+| `test_idle_circulation.py` | Idle circulation — the outer ring is found from coordinates and links only (one-way loop round the whole layout, no inner rails or dead-end branches, none when the outermost rails are not a one-way loop); every circulation leg starts where the vehicle is and follows the ring's own rails, also where a shorter route would cut through the fab; circulating vehicles wait for room like any other vehicle and no more of them circulate than the ring may hold; a circulating vehicle takes a job and returns to the ring; the runners circulate by default and park with a notice on a layout without a ring |
 | `test_assign.py` | `AMHSExecutor._assign` leg concatenation — an empty leg that ends in the section next to the pickup section is joined to the loaded leg (both legs travelled, pickup at the empty leg's last section); case1 short run has no 0 s delivery between different nodes |
 | `test_fromto.py` | `common/fromto_parser` — interpretation of the 3rd column as an hourly rate, fixed-interval event generation at `3600/rate`, cycling of rates over time periods; `run_fromto` 1-hour smoke run (case1, blocking engine, mode/engine/vehicle/blocking keys in the result JSON); identical result JSON for the same seed under `PYTHONHASHSEED` 0/1/2 |
 | `test_vehicle_spec.py` | `cosim/vehicle` — default file = SMAT2022 OHTV0, CSV↔JSON agreement, flag overrides and unit conversion (m/s→mm/s), partial user JSON, meta and kinematics conversion |

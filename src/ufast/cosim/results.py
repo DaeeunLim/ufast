@@ -175,6 +175,12 @@ def _amhs_kpis(amhs, current_time: float) -> Dict[str, Any]:
             str(k): round(v, 1)
             for k, v in getattr(amhs, 'blocked_time_by_section', {}).items()},
         'reposition_count': getattr(amhs, 'total_repositions', 0),
+        'cruise_legs': getattr(amhs, 'total_cruise_legs', 0),
+        'circulation_limit': (amhs.circulation_limit()
+                              if getattr(amhs, 'circulation_ring', None)
+                              and amhs.idle_positioning == 'circulate' else 0),
+        'cruise_blocked_events': getattr(amhs, 'cruise_blocked_events', 0),
+        'cruise_blocked_time_s': round(getattr(amhs, 'cruise_blocked_time', 0.0), 2),
         'oht_count': len(amhs.ohts),
         'oht_busy_end': sum(1 for o in amhs.ohts if o.busy),
         'congestion_alpha': amhs.congestion_alpha,
@@ -377,22 +383,24 @@ def auto_result_path(results_dir: str, meta: Dict[str, Any]) -> str:
         cmod_short = ('' if not cmod else
                       '_' + {'section_local': 'sl', 'global_tip': 'gt',
                              'off': 'no'}.get(cmod, cmod))
+        idle = meta.get('idle_positioning', 'circulate')
+        idle_short = '' if idle == 'circulate' else f'_idle{idle}'
         name = (f"fromto_{rail}_{ft}"
                 f"_{int(meta.get('sim_duration_s', 0))}s"
                 f"_{meta.get('num_oht', 0)}oht"
-                f"_{strat}{cmod_short}"
+                f"_{strat}{cmod_short}{idle_short}"
                 f"_s{meta.get('seed', 0)}.json")
     else:
         strat = meta.get('amhs_strategy', 'fifo')
         disp = meta.get('dispatcher', 'fifo')
         cmod = meta.get('congestion_model', 'section_local')
-        idle = meta.get('idle_positioning', 'off')
+        idle = meta.get('idle_positioning', 'circulate')
         rout = meta.get('routing_model', 'off')
         # abbreviations
         cmod_short = {'section_local': 'sl', 'global_tip': 'gt', 'off': 'no'}.get(cmod, cmod)
         # only non-default options go into the file name — avoids bloating it with 'off's
         extras = ''
-        if idle != 'off':
+        if idle != 'circulate':
             extras += f'_idle{idle}'
         if rout != 'off':
             extras += f'_r{rout[:3]}'  # 'dynamic' → 'rdyn'
