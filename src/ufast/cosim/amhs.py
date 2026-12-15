@@ -222,6 +222,8 @@ class AMHSExecutor:
     DISPATCH_STRATEGIES = ('fifo', 'nearest', 'same_section', 'congestion')
 
     total_cruise_legs = 0
+    # the event log of the run (ufast.cosim.event_log.EventLog), or None
+    event_log = None
 
     # Congestion model — traversal-time correction applied at each section transition.
     #   'off'           : no correction (c=1, free-flow only).
@@ -683,19 +685,50 @@ class AMHSExecutor:
         job = TransportJob(lot, from_node, to_node, request_time, on_deliver)
         self.total_requested_jobs += 1
         job.count_for_stats = request_time >= self.measurement_start_time
+        if self.event_log is not None:
+            self._log(request_time, 'request', None, job)
         if self.idle:
             oht = self._pop_idle(job)
             if oht is not None:
                 if oht.cruising:
                     oht.deferred_job = job
+                    if self.event_log is not None:
+                        self._log(request_time, 'claim', oht, job)
                     if oht.name in self._blocked_since:
                         self._turn_waiting_cruiser(oht, request_time)
                     return
                 self._assign(oht, job, request_time)
+                if self.event_log is not None:
+                    self._log_assign(request_time, oht, job)
                 return
         self.pending.append(job)
         if job.count_for_stats:
             self.max_queue = max(self.max_queue, len(self.pending))
+
+    def _log(self, t: float, event: str, oht: Optional[OHT], job: Optional[TransportJob],
+             sec: Optional[int] = None, seconds: Optional[float] = None,
+             held: Optional[int] = None):
+        """Write a row of the event log. For a circulating OHT that has been given a
+        transport, the row names that transport; the rows of a vehicle that moves
+        without a lot (idle circulation, repositioning) name no transport."""
+        if job is not None and getattr(job, 'cruise', False):
+            job = oht.deferred_job if oht is not None else None
+        if job is not None and job.lot is None:
+            job = None
+        self.event_log.write(
+            t, 'amhs', event, oht=oht.name if oht is not None else '',
+            lot=getattr(job, 'lot', None),
+            from_node=job.from_node if job is not None else '',
+            to_node=job.to_node if job is not None else '',
+            section=sec,
+            section_inflight=self.section_inflight.get(sec, 0) if sec is not None else None,
+            section_waiting=len(self._waiting.get(sec, ())) if sec is not None else None,
+            held_section=held, pending=len(self.pending), seconds=seconds)
+
+    def _log_assign(self, t: float, oht: OHT, job: TransportJob):
+        """The row of a vehicle that has just started on a transport (after _assign):
+        the section is the first of its route, the one it starts in."""
+        self._log(t, 'assign', oht, job, job.section_path[0], seconds=t - job.request_time)
 
     # ── Schedule the first transition after assignment ───
     def _assign(self, oht: OHT, job: TransportJob, now: float):
@@ -902,6 +935,8 @@ class AMHSExecutor:
                         self.total_blocked_events += 1
                         self.blocked_by_section[new_sec] = \
                             self.blocked_by_section.get(new_sec, 0) + 1
+                if self.event_log is not None:
+                    self._log(t, 'block', oht, job, new_sec, held=prev_sec)
                 self._schedule_deadlock_check(t)
                 return
 
@@ -916,6 +951,9 @@ class AMHSExecutor:
         # before another vehicle can grab it). prev != new, so the delay-model
         # computation is unaffected.
         self._add_inflight(new_sec, oht_name=oht.name)
+        if self.event_log is not None and self.event_log.sections:
+            # before the section left is released: the vehicles that lets in come after
+            self._log(t, 'enter', oht, job, new_sec)
         self._remove_inflight(prev_sec, now=t, oht_name=oht.name)
 
         oht.current_section_id = new_sec
@@ -966,6 +1004,12 @@ class AMHSExecutor:
         # idle circulation the OHT drives on from here, so it keeps its place.
         last_sec = job.section_path[job.current_idx]
         stays = self.idle_positioning == 'circulate' and self._circulating
+        if self.event_log is not None:
+            # before the section is released: the vehicles that lets in come after
+            if job.lot is not None:
+                self._log(t, 'deliver', oht, job, last_sec, seconds=t - job.assignment_time)
+            elif self.event_log.sections and not stays:
+                self._log(t, 'park', oht, job, last_sec)     # end of a repositioning move
         if not stays:
             self._remove_inflight(last_sec, now=t, oht_name=oht.name)
 
@@ -1036,7 +1080,10 @@ class AMHSExecutor:
             if stays:
                 # _assign counts the OHT into the first section of its route again
                 self._remove_inflight(last_sec, oht_name=oht.name)
-            self._assign(oht, self.pending.popleft(), t)
+            waiting_job = self.pending.popleft()
+            self._assign(oht, waiting_job, t)
+            if self.event_log is not None:
+                self._log_assign(t, oht, waiting_job)
             if stays:
                 self._wake_waiters(last_sec, t)   # in case that route starts elsewhere
         else:
@@ -1102,6 +1149,9 @@ class AMHSExecutor:
             oht, job, next_idx = q.popleft()
             _, since = self._blocked_since.pop(oht.name, (sec, now))
             self._count_blocked_time(oht, job, sec, since, now)
+            if self.event_log is not None:
+                self._log(now, 'resume', oht, job, sec, seconds=now - since,
+                          held=job.section_path[next_idx - 1])
             self.on_section_enter(self.instance, oht, job, next_idx, now)
 
     def _count_blocked_time(self, oht: OHT, job: TransportJob, sec: int,
@@ -1240,6 +1290,9 @@ class AMHSExecutor:
         oht, job, next_idx = entry
         self._count_blocked_time(oht, job, target, since, t)
         self.deadlock_forced += 1
+        if self.event_log is not None:
+            self._log(t, 'force', oht, job, target, seconds=t - since,
+                      held=job.section_path[next_idx - 1])
         self.on_section_enter(self.instance, oht, job, next_idx, t, force=True)
 
     # ── Idle circulation ─────────────────────────────
@@ -1329,6 +1382,8 @@ class AMHSExecutor:
                 self._cruising_count -= 1
             oht.cruising = False
             if held is not None:
+                if self.event_log is not None and self.event_log.sections:
+                    self._log(now, 'park', oht, None, held)
                 self._remove_inflight(held, now=now, oht_name=oht.name)
             return
         nodes, secs, durs, oht.circ_pos = leg
@@ -1353,6 +1408,8 @@ class AMHSExecutor:
             return
         if held is None:
             self._add_inflight(secs[0], oht_name=oht.name)
+            if self.event_log is not None and self.event_log.sections:
+                self._log(now, 'enter', oht, job, secs[0])   # a parked vehicle sets out
         next_t = now + durs[0] * self._congestion_multiplier(secs[0])
         if len(secs) == 1:
             self.instance.add_event(ArriveEvent(next_t, self, oht, job))
@@ -1372,6 +1429,8 @@ class AMHSExecutor:
         self._cruising_count -= 1
         oht.circ_pos = None
         self._assign(oht, job, t)
+        if self.event_log is not None:
+            self._log_assign(t, oht, job)
 
     def _turn_waiting_cruiser(self, oht: OHT, t: float):
         """A circulating OHT that is given a job while it waits for room on the ring
@@ -1388,6 +1447,10 @@ class AMHSExecutor:
         del self._blocked_since[oht.name]
         if t >= self.measurement_start_time:
             self.cruise_blocked_time += t - since      # waited as an idle vehicle so far
+        if self.event_log is not None:
+            # this wait was that of an idle vehicle, and is booked so: the row names no lot
+            self._log(t, 'resume', oht, None, target, seconds=t - since,
+                      held=entry[1].section_path[entry[2] - 1])
         self.on_section_enter(self.instance, oht, entry[1], entry[2], t)
 
     def _on_cruise_arrive(self, oht: OHT, job: TransportJob, t: float):
@@ -1570,6 +1633,8 @@ class AMHSExecutor:
 
         first_sec = secs[0]
         self._add_inflight(first_sec, oht_name=oht.name)
+        if self.event_log is not None and self.event_log.sections:
+            self._log(now, 'enter', oht, job, first_sec)     # a parked vehicle sets out
         job.current_idx = 0
 
         first_dur = durs[0] * self._congestion_multiplier(first_sec)

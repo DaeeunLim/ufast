@@ -33,6 +33,8 @@ from ufast.production.file_instance import check_load_factor
 from ufast.cosim.amhs import AMHSExecutor
 from ufast.cosim.equipment_mapping import infer_layout_dir, load_machine_equipment
 from ufast.cosim.results import new_result_run_id
+from ufast.cosim.event_log import (EventLogPlugin, add_event_log_args, check_event_log_args,
+                                   check_window, open_event_log)
 from ufast.cosim.warmup import WarmupPolicy
 from ufast.cosim.vehicle import VehicleSpec, load_vehicle_spec, add_vehicle_args, spec_from_args
 
@@ -107,9 +109,18 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               relocate_move: bool = True,
               strict: bool = False,
               custom_dispatcher_path: str = '',
-              load_factor: float = 1.0):
+              load_factor: float = 1.0,
+              event_log: bool = False,
+              event_log_window=None,
+              event_log_sections: bool = False):
+    """event_log writes <result>_events.csv (see ufast.cosim.event_log);
+    event_log_window = (start, end) in days limits it to a part of the run and
+    event_log_sections adds every section entry."""
     run_id = new_result_run_id()
     load_factor = check_load_factor(load_factor)
+    if event_log_window is not None:
+        start_day, end_day = check_window(event_log_window, days, 'days')
+        event_log_window = (start_day * 86400.0, end_day * 86400.0)
     # a rule file that cannot be loaded stops the run: no silent fall-back to --dispatcher
     dispatcher, disp, custom_dispatcher = _production_rule(dispatcher, custom_dispatcher_path)
     Randomizer().random.seed(seed)
@@ -236,38 +247,48 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     # ── Production layer + seam ──
     # Plugins: CostPlugin (KPI) + machine activity recording (when viz)
     plugins = [CostPlugin()]
+    if event_log:
+        from ufast.cosim import results as results_module
+        amhs.event_log = open_event_log(results_module.DEFAULT_RESULTS_DIR, run_id,
+                                        event_log_window, event_log_sections)
+        plugins.append(EventLogPlugin(amhs.event_log))
     machine_plugin = None
     if viz:
         from ufast.cosim.machine_activity import MachineActivityPlugin
         machine_plugin = MachineActivityPlugin()
         plugins.append(machine_plugin)
-    instance = UFastInstance(files, run_to, True, plugins, rm, amhs,
-                            machine_equipment=machine_equipment,
-                            machine_selection=machine_selection,
-                            warmup_policy=warmup_policy,
-                            relocate_move=relocate_move,
-                            load_factor=load_factor)
-    # Schedule the first idle reposition tick (no-op unless idle_positioning='on').
-    amhs.schedule_first_reposition(0.0)
-    amhs.schedule_circulation_start(warmup_policy.static_warmup_s)
-    if custom_dispatcher:
-        custom_used['dispatching'] = custom_dispatcher
-        print(f"[U-FAST] custom dispatching: {custom_dispatcher} (used instead of --dispatcher)")
-    print(f"[U-FAST] production: machines {len(instance.machines)} / lots {len(instance.dispatchable_lots)}")
+    # from here on a run that stops with an error leaves its events in events.partial.csv
+    try:
+        instance = UFastInstance(files, run_to, True, plugins, rm, amhs,
+                                 machine_equipment=machine_equipment,
+                                 machine_selection=machine_selection,
+                                 warmup_policy=warmup_policy,
+                                 relocate_move=relocate_move,
+                                 load_factor=load_factor)
+        # Schedule the first idle reposition tick (no-op unless idle_positioning='on').
+        amhs.schedule_first_reposition(0.0)
+        amhs.schedule_circulation_start(warmup_policy.static_warmup_s)
+        if custom_dispatcher:
+            custom_used['dispatching'] = custom_dispatcher
+            print(f"[U-FAST] custom dispatching: {custom_dispatcher} (used instead of --dispatcher)")
+        print(f"[U-FAST] production: machines {len(instance.machines)} / lots {len(instance.dispatchable_lots)}")
 
-    # ── Integrated loop ──
-    t0 = time.time()
-    steps = 0
-    while not instance.done:
-        done = instance.next_decision_point()
-        if done or instance.current_time > run_to:
-            break
-        machine, lots = get_lots_to_dispatch_by_machine(instance, disp)
-        if lots is None:
-            instance.usable_machines.remove(machine)
-        else:
-            instance.dispatch(machine, lots)
-        steps += 1
+        # ── Integrated loop ──
+        t0 = time.time()
+        steps = 0
+        while not instance.done:
+            done = instance.next_decision_point()
+            if done or instance.current_time > run_to:
+                break
+            machine, lots = get_lots_to_dispatch_by_machine(instance, disp)
+            if lots is None:
+                instance.usable_machines.remove(machine)
+            else:
+                instance.dispatch(machine, lots)
+            steps += 1
+    finally:
+        if amhs.event_log is not None:
+            amhs.event_log.close()
     instance.finalize()
     elapsed = time.time() - t0
 
@@ -312,6 +333,10 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         done_lots=instance.done_lots,
         machine_activities=(machine_plugin.activities if machine_plugin else None))
     print(f"\n[U-FAST] results saved: {out_path}")
+    if amhs.event_log is not None:
+        events_path = amhs.event_log.close(out_path[:-len('.json')] + '_events.csv')
+        print(f"[U-FAST] event log: {os.path.basename(events_path)} "
+              f"{amhs.event_log.count('days')}")
     if csv_paths:
         print(f"[U-FAST] CSV export: {len(csv_paths)} files — "
               f"{', '.join(os.path.basename(p) for p in csv_paths)}")
@@ -443,6 +468,7 @@ def _build_arg_parser():
     g = p.add_argument_group('output')
     g.add_argument('--viz', action='store_true',
                    help='record trajectories and open the Rerun viewer')
+    add_event_log_args(p, 'days')
 
     p.add_argument('--strict', action='store_true',
                    help='abort if dataset families cannot be resolved to rail '
@@ -451,7 +477,9 @@ def _build_arg_parser():
 
 
 def main():
-    a = _build_arg_parser().parse_args()
+    parser = _build_arg_parser()
+    a = parser.parse_args()
+    check_event_log_args(parser, a, a.days, 'days')
     from ufast.common.consistency import ConsistencyError
     from ufast.common.strategy_loader import StrategyLoadError
     try:
@@ -481,7 +509,10 @@ def _run_cli(a):
               amhs_settling_days=a.amhs_settling_days,
               handling=(a.handling == 'on'),
               relocate_move=(a.relocate_move == 'on'),
-              strict=a.strict)
+              strict=a.strict,
+              event_log=a.event_log,
+              event_log_window=a.event_log_window,
+              event_log_sections=a.event_log_sections)
 
 
 if __name__ == '__main__':

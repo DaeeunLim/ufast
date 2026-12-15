@@ -34,6 +34,7 @@ class UFastInstance(FileInstance):
         # _lot_ready_for_step().  Prepare the AMHS seam before super().
         self.rm = route_manager
         self.amhs = amhs
+        self._lots_in_event_log = set()
         amhs.instance = self
         self.warmup_policy = warmup_policy or WarmupPolicy()
         self.measurement_start_time = self.warmup_policy.measurement_start_s
@@ -267,6 +268,15 @@ class UFastInstance(FileInstance):
 
     def _lot_ready_for_step(self, lot, old_step):
         cur = getattr(lot, "current_node", None)
+        log = getattr(self.amhs, "event_log", None)
+        if log is not None:
+            # the first time a lot comes here it has just been released
+            first = lot.idx not in self._lots_in_event_log
+            self._lots_in_event_log.add(lot.idx)
+            # a released lot is put at the tool of its first step; later it is where
+            # its last step left it (from_node)
+            log.write(self.current_time, "production", "release" if first else "next_step",
+                      lot=lot, step=lot.actual_step, from_node=None if first else cur)
         # Transit window (for attributing starvation to transport) — set below only when
         # a real transport happens in this step. Clear first so the previous step's
         # window does not linger.
@@ -311,6 +321,10 @@ class UFastInstance(FileInstance):
         )
 
     def _on_static_delivered(self, lot, dest, deliver_time, transport_dur):
+        log = getattr(self.amhs, "event_log", None)
+        if log is not None:
+            log.write(deliver_time, "production", "static_deliver", lot=lot,
+                      to_node=dest, seconds=transport_dur)
         lot.current_node = dest
         lot.transport_time += transport_dur
         lot.last_transit_end = deliver_time
@@ -344,6 +358,12 @@ class UFastInstance(FileInstance):
             return super().dispatch(machine, lots)
 
         # Hold the machine and the lots (no one else can take them), move the lots.
+        log = getattr(self.amhs, "event_log", None)
+        if log is not None:
+            for lot in lots:
+                log.write(self.current_time, "production", "machine_hold", lot=lot,
+                          machine=machine, step=lot.actual_step,
+                          from_node=getattr(lot, "current_node", None), to_node=dest)
         self.reserve_machine_lot(lots, machine)
         hold = {'left': len(movers)}
         start = self.current_time

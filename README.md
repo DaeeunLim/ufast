@@ -103,6 +103,12 @@ equipment ↔ rail EQ list; dataset tool families ↔ rail destinations) and pri
 `consistency[...]` summary. Unmatched names are skipped with a warning by
 default; add `--strict` to abort instead.
 
+To follow what a run does event by event (for example when checking a new layout), add
+`--event-log`: it writes `<result>_events.csv` with one row per transport request, vehicle
+assignment, blocking, delivery, processing start, breakdown and so on, in simulation order
+(`--event-log-window START END` limits it to a part of the run; see
+[docs/output_files.md](docs/output_files.md) §5).
+
 See `ufast-run --help` for all options (dispatch rules, production load, congestion models, idle
 repositioning, dynamic routing, custom strategy plugins),
 [docs/cli_guide.md](docs/cli_guide.md) for a full guide, and

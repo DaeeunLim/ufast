@@ -23,6 +23,8 @@ from ufast.common.fromto_parser import load_fromto
 from ufast.cosim.fromto_amhs import setup_fromto_amhs
 from ufast.cosim.idle_circulation import outer_ring
 from ufast.cosim.results import new_result_run_id, DEFAULT_RESULTS_DIR
+from ufast.cosim.event_log import (add_event_log_args, check_event_log_args, check_window,
+                                   open_event_log)
 from ufast.cosim.vehicle import (VehicleSpec, load_vehicle_spec,
                                  add_vehicle_args, spec_from_args)
 
@@ -37,13 +39,18 @@ def run_fromto(rail_file: str, fromto_file: str, *,
                vehicle_spec: VehicleSpec = None,
                handling: bool = True,
                viz: bool = False, strict: bool = False,
-               verbose: bool = True) -> dict:
+               verbose: bool = True,
+               event_log: bool = False, event_log_window=None,
+               event_log_sections: bool = False) -> dict:
     """Run FromTo demand headlessly with AMHSExecutor (blocking engine).
 
     Returns: result summary dict (including result_path). The result JSON is saved
-    under results/<run_id>/.
+    under results/<run_id>/. event_log writes <result>_events.csv (see
+    ufast.cosim.event_log); event_log_window = (start, end) in seconds limits it to
+    a part of the run and event_log_sections adds every section entry.
     """
     run_id = new_result_run_id()
+    check_window(event_log_window, sim_duration_s, 'seconds')
     if vehicle_spec is None:
         vehicle_spec = load_vehicle_spec()
     log = print if verbose else (lambda *a, **k: None)
@@ -126,8 +133,15 @@ def run_fromto(rail_file: str, fromto_file: str, *,
             f"{idle_positioning} the file is loaded but not used")
 
     # ── next-event loop ──
+    if event_log:
+        amhs.event_log = open_event_log(DEFAULT_RESULTS_DIR, run_id, event_log_window,
+                                        event_log_sections)
     t0 = time.time()
-    heap.pop_until(sim_duration_s)
+    try:
+        heap.pop_until(sim_duration_s)
+    finally:
+        if amhs.event_log is not None:
+            amhs.event_log.close()      # a run that stops early leaves events.partial.csv
     elapsed = time.time() - t0
     log(f"\n[fromto] simulation finished — wall {elapsed:.1f}s, "
         f"sim {heap.current_time:.1f}s, transports completed {amhs.total_jobs:,} / "
@@ -165,6 +179,11 @@ def run_fromto(rail_file: str, fromto_file: str, *,
     csv_paths = save_csv_exports(out_path, trip_log=amhs.trip_log,
                                  kpi_snapshots=amhs.kpi_snapshots)
     log(f"[fromto] results saved: {out_path}")
+    events_path = ''
+    if amhs.event_log is not None:
+        events_path = amhs.event_log.close(out_path[:-len('.json')] + '_events.csv')
+        log(f"[fromto] event log: {os.path.basename(events_path)} "
+            f"{amhs.event_log.count('seconds')}")
     if csv_paths:
         log(f"[fromto] CSV export: {len(csv_paths)} files — "
             f"{', '.join(os.path.basename(p) for p in csv_paths)}")
@@ -189,7 +208,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
 
     return {**meta, 'jobs_requested': amhs.total_requested_jobs,
             'jobs_completed': amhs.total_jobs, 'result_path': out_path,
-            'trajectory_path': traj_path}
+            'trajectory_path': traj_path, 'event_log_path': events_path}
 
 
 def _build_arg_parser():
@@ -249,6 +268,7 @@ def _build_arg_parser():
     g = p.add_argument_group('output')
     g.add_argument('--viz', action='store_true',
                    help='record trajectories and open the Rerun viewer')
+    add_event_log_args(p, 'seconds')
     p.add_argument('--strict', action='store_true',
                    help='abort if the FromTo table references equipment '
                         'missing from the rail layout (default: warn and '
@@ -260,7 +280,11 @@ def _build_arg_parser():
 
 
 def main():
-    a = _build_arg_parser().parse_args()
+    parser = _build_arg_parser()
+    a = parser.parse_args()
+    check_event_log_args(parser, a, a.duration, 'seconds')
+    if a.event_log and a.engine == 'legacy':
+        parser.error("--event-log is not available with --engine legacy")
     from ufast.common.consistency import ConsistencyError
     try:
         if a.engine == 'legacy':
@@ -279,7 +303,9 @@ def main():
                    custom_idle_path=a.custom_idle,
                    custom_routing_cost_path=a.custom_routing_cost,
                    vehicle_spec=spec_from_args(a),
-                   handling=(a.handling == 'on'), viz=a.viz, strict=a.strict)
+                   handling=(a.handling == 'on'), viz=a.viz, strict=a.strict,
+                   event_log=a.event_log, event_log_window=a.event_log_window,
+                   event_log_sections=a.event_log_sections)
     except ConsistencyError as e:
         sys.exit(f"[fromto] ❌ --strict: {e}")
 

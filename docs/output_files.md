@@ -37,6 +37,7 @@ reproducing a run is in these files.
 | `<name>_kpi_timeseries.csv` | `--viz` | Logistics snapshot time series (§4) |
 | `<name>_machines.csv` | `--viz` (co-simulation) | Tool busy intervals (§4) |
 | `<name>_trajectories.json` | `--viz` | Integrated trajectory log for Rerun replay (§5) |
+| `<name>_events.csv` | `--event-log` | Event log: one row per event of both layers (§5) |
 | `results/aggregate/aggregate.{json,csv}` | `ufast-aggregate results/` | Multi-seed aggregation table (§6) |
 | `results/compare/stats.csv` | `ufast-compare results/ --by …` | Statistical tests between configurations (§6) |
 
@@ -67,13 +68,109 @@ A suffix is appended to the same base name as the JSON. All times are simulation
 | `_kpi_timeseries.csv` (`--viz`) | `sim_time, busy_oht, section_inflight_sum, pending_queue, cumulative_delivered, max_section_inflight` | Fleet load and queue trends over time |
 | `_machines.csv` (`--viz`, co-simulation) | `family, start_time, end_time, duration_s` | Tool busy Gantt chart, per-family load visualisation |
 
-## 5. Trajectory file (`_trajectories.json`, `--viz`)
+## 5. Trajectory file (`_trajectories.json`, `--viz`) and event log (`_events.csv`, `--event-log`)
 
 A log bundling per-trip section entry times and coordinates, initial OHT positions, tool busy
 intervals and KPI snapshots. `ufast.viz.rerun_replay.show_run(rail, trajectories)` replays the
 vehicle movements and KPI time series in the Rerun viewer. Only transports are recorded: the
 legs that idle vehicles drive while circulating are not in the log, so the replay shows a vehicle at
 its last delivery point until its next transport starts.
+
+### Event log (`_events.csv`, `--event-log`)
+
+`--event-log` writes one row per event, in the order the simulation handled them, so that the
+behaviour of a newly configured model can be followed step by step. Both layers write to the same
+file: filtered by `lot_idx`, the rows are the story of one lot; filtered by `oht`, of one vehicle;
+filtered by `machine`, of one machine; filtered by `section`, of one place on the rail.
+
+| `layer` | `event` | Meaning | `seconds` |
+|---|---|---|---|
+| `amhs` | `request` | The production layer (or the from-to demand) asks for a transport of `lot` from `from_node` to `to_node` | |
+| `amhs` | `claim` | A circulating idle vehicle is chosen for the transport; it takes it at its next section change | |
+| `amhs` | `assign` | A vehicle starts on the transport, in `section` | waited for a vehicle since the request |
+| `amhs` | `block` | `section`, which the vehicle wants to enter, is full; it waits in that section's queue, standing in `held_section` | |
+| `amhs` | `resume` | The wait is over | waited |
+| `amhs` | `force` | The vehicle is let into the full section to resolve a deadlock | waited |
+| `amhs` | `deliver` | The lot is at its destination | from assignment to delivery |
+| `amhs` | `enter` | A vehicle enters `section`, or sets out in it after standing parked (only with `--event-log-sections`) | |
+| `amhs` | `park` | A vehicle without a transport stops and no longer takes up room in `section` (only with `--event-log-sections`) | |
+| `production` | `release` | A lot enters the fab; `step` is its first step. Lots in the fab at the start are released at time 0 at the step they are at | |
+| `production` | `next_step` | A lot has finished a step and goes on to `step`; it is at `from_node` (empty if it has not been at a tool on the rail yet) | |
+| `production` | `machine_hold` | `machine` takes the lot (one row per lot of a batch) but at least one lot of the batch is at another node: the machine is held, and a request to bring each such lot from `from_node` to the machine at `to_node` follows | |
+| `production` | `process_start` | `machine`, at `to_node`, starts on the lot (one row per lot of a batch); `to_node` is empty for a tool group that is not on the rail | planned time until the lot is done, setup included |
+| `production` | `machine_free` | `machine` can take the next lots; for many tools this is before the lots it started are done (at time 0: one row per machine, the initial state) | |
+| `production` | `lot_done` | A lot has finished its last step | |
+| `production` | `breakdown` | `machine` breaks down | length of the breakdown |
+| `production` | `maintenance` | Maintenance of `machine` that falls due by the calendar; it acts like a breakdown | its length |
+| `production` | `maintenance_by_count` | Maintenance of `machine` that falls due after a number of processed pieces, written with the batch that reached the number | its length |
+| `production` | `static_deliver` | A transport of the static warm-up ends | its duration |
+
+Columns: `time_s` (simulated seconds, to the millisecond), `layer`, `event`, `oht`, `lot` (the
+lot name, shared by the lots of one product; in a from-to run the id of the transport,
+`FT_000001` …), `lot_idx` (the number of the lot; empty in a from-to run), `machine`
+(`<tool family>#<machine number>`), `step` (the step number in the route of the production
+data, which leaves out sampled steps and goes back for rework), `from_node`,
+`to_node`, `section`, `section_inflight` and `section_waiting` (vehicles in the section and in
+its queue), `held_section`, `pending` (transports waiting for a vehicle) and `seconds`. Columns
+that do not apply to an event are empty. The counts are those at the moment the row is written:
+a vehicle is counted in the section of its own `assign`, `enter`, `deliver` or `park` row and in
+the queue of its own `block` row, but not yet in the section of its `resume` or `force` row; a
+`request` row gives the transports that waited before it.
+
+What to expect when reading it:
+
+- **A transport** reads `request` → (`claim`) → `assign` → `deliver`, with any number of `block` /
+  `resume` pairs after the claim or the assignment. Rows that name no lot belong to a vehicle
+  without a transport: one circulating idle, or on a repositioning move (`--idle on`).
+- **A lot** reads `release` or `next_step`, then usually a transport to the tool chosen for the
+  step, then `process_start`. With `--relocate-move on` (the default) the machine that takes the
+  lot can be another one of the tool group: `machine_hold` names it and a second transport brings
+  the lot there, while the machine waits. With `--relocate-move off`, and during a static
+  warm-up, the lot is put at that machine without a transport; `to_node` of `process_start` says
+  where. A released lot is put at the tool of its first step. A tool group that is not on the
+  rail (the delay stations of the dataset) has no node: no transport is made to it, `to_node` of
+  its `process_start` and `from_node` of the `next_step` after it are empty, and the lot is put
+  at the tool chosen for its next step without a transport. A lot's `process_start` never lies
+  between a `request` and the `deliver` of that lot: the production layer waits for the delivery.
+- **Waits.** A `block` followed by a `resume` at the same time with `seconds` 0 is a vehicle that
+  reached a full section at the very moment the vehicle ahead left it; such waits are counted in
+  `blocked_events` as well. Who blocks whom: a vehicle waiting for section S while standing in
+  `held_section` H keeps H occupied, so the vehicles waiting for H wait for it. The `seconds` of
+  the `resume` and `force` rows add up to `blocked_time_s` + `cruise_blocked_time_s`, and the
+  number of `block` rows to `blocked_events` + `cruise_blocked_events`, when the whole run is
+  logged and measured (with `--amhs-settling-days`, count the rows from the start of the
+  measurement). A circulating vehicle that is claimed while it waits: if its transport starts
+  elsewhere it leaves the queue with a `resume` that names no lot; if not, the wait goes on and
+  its `resume` names the lot with the whole wait, of which the KPIs count the part before the
+  request as the wait of an idle vehicle.
+- **Cause before effect.** When a vehicle delivers or moves on, the place it frees can let a
+  waiting vehicle in at the same instant: the `deliver` / `enter` row of the first comes before
+  the `resume` of the second.
+- **Machines.** `process_start` gives the planned time of the lot; its end is the lot's
+  `next_step` (or `lot_done`) row. The machine has a time of its own for a batch, for many
+  tools a shorter one: `machine_free` then comes before the lots are done (by up to several
+  hundred seconds), and the machine can start the next lots, so the `process_start` rows of
+  one machine can overlap. A `breakdown`, and likewise a `maintenance` by the calendar,
+  postpones the batch the machine is working on (no `machine_free` row for it yet) by its
+  length, so the `next_step` of those lots comes that much later than planned; lots whose
+  machine has been freed are not postponed, and a machine that is free at that moment is not
+  taken out of service and can start lots during that time. `maintenance_by_count` is added
+  to the machine's time for the batch that reached the number: `machine_free` comes that much
+  later than it would have, and the lots are done as planned.
+- **Following every vehicle** takes `--event-log-sections`: a vehicle is in the section of its
+  last `assign` or `enter` row until a `park` row, or, when idle vehicles do not circulate
+  (`--idle off` / `on`), its `deliver` row takes it off the rail.
+- **Limits of the file.** With `--event-log-window` the first rows of a transport, a wait or a lot
+  can lie before the window. The run handles the events up to the first decision after the
+  nominal end, so a few rows can lie after it.
+
+A full-fab run writes a few hundred thousand rows per simulated day (HVLM with 100 vehicles:
+about 340,000 rows, 22 MB) and several million with `--event-log-sections`;
+`--event-log-window START END` limits the log to a part of the run (in days for `ufast-run`, in
+seconds for `ufast-fromto`; a window that starts at or after the end of the run is refused, and
+the message that names the file says so when the log is empty). The file
+is written while the run goes on, as `events.partial.csv` in the run's folder, and gets its name
+when the result is saved, so a run that stops with an error leaves the events up to that point.
 
 ## 6. Multi-seed aggregation and tests (`ufast-aggregate`, `ufast-compare`)
 
@@ -189,8 +286,10 @@ What the p-values are:
 |---|---|
 | `ufast-run` | `<run>.json`, `<run>_lots.csv` |
 | `ufast-run --viz` | above + `_trips.csv`, `_kpi_timeseries.csv`, `_machines.csv`, `_trajectories.json` |
+| `ufast-run --event-log` | the files of `ufast-run` + `_events.csv` |
 | `ufast-fromto` | `fromto_<…>.json` |
 | `ufast-fromto --viz` | above + `_trips.csv`, `_kpi_timeseries.csv`, `_trajectories.json` |
+| `ufast-fromto --event-log` | the files of `ufast-fromto` + `_events.csv` |
 | `ufast-aggregate results/` | `results/aggregate/aggregate.json`, `aggregate.csv` |
 | `ufast-compare results/ --by …` | `results/compare/stats.csv` |
 
