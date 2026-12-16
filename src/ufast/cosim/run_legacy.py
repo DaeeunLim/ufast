@@ -35,7 +35,7 @@ from ufast.route import (RouteManager, SectionNodeBridge, Dispatcher,
 from ufast.common.rail_io import load_rail_file
 from ufast.common.fromto_parser import load_fromto
 from ufast.paths import DATASET_DIR
-from ufast.cosim.results import new_result_run_id, DEFAULT_RESULTS_DIR
+from ufast.cosim.results import claim_result_run_id, new_result_run_id, DEFAULT_RESULTS_DIR
 
 
 # periodic idle repositioning interval (sim seconds)
@@ -87,7 +87,7 @@ def run_legacy_fromto(
     Returns:
         result summary dict
     """
-    run_id = new_result_run_id()
+    started = new_result_run_id()       # the folder of the run is made when the run is over
     import random
     random.seed(seed)
 
@@ -186,6 +186,7 @@ def run_legacy_fromto(
                                auto_result_path, save_csv_exports)
     from ufast.cosim.analyze import analyze_one
 
+    run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
     meta = {
         'mode': 'fromto',
         'run_id': run_id,

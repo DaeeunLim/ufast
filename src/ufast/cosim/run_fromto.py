@@ -25,7 +25,7 @@ from ufast.cosim.amhs import (AMHSExecutor, add_deadlock_check_arg,
                               check_deadlock_interval)
 from ufast.cosim.fromto_amhs import setup_fromto_amhs
 from ufast.cosim.idle_circulation import outer_ring
-from ufast.cosim.results import new_result_run_id, DEFAULT_RESULTS_DIR
+from ufast.cosim.results import claim_result_run_id, new_result_run_id, DEFAULT_RESULTS_DIR
 from ufast.cosim.event_log import (add_event_log_args, check_event_log_args, check_window,
                                    open_event_log)
 from ufast.cosim.vehicle import (VehicleSpec, load_vehicle_spec,
@@ -55,7 +55,8 @@ def run_fromto(rail_file: str, fromto_file: str, *,
     deadlock_check_interval_s (queue congestion model): seconds between two deadlock
     checks while a vehicle waits; 0 = no check, None = AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S.
     """
-    run_id = new_result_run_id()
+    started = new_result_run_id()       # the folder of the run is made when it is first used
+    run_id = None
     check_window(event_log_window, sim_duration_s, 'seconds')
     deadlock_check_interval_s = check_deadlock_interval(
         AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S if deadlock_check_interval_s is None
@@ -147,6 +148,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
 
     # ── next-event loop ──
     if event_log:
+        run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
         amhs.event_log = open_event_log(DEFAULT_RESULTS_DIR, run_id, event_log_window,
                                         event_log_sections)
     t0 = time.time()
@@ -164,6 +166,8 @@ def run_fromto(rail_file: str, fromto_file: str, *,
     from ufast.cosim.results import (collect_fromto_amhs_results, save_results,
                                      auto_result_path, save_csv_exports)
     from ufast.cosim.analyze import analyze_one
+    if run_id is None:
+        run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
     meta = {
         'mode': 'fromto',
         'engine': 'amhs',

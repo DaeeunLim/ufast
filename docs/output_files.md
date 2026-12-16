@@ -6,8 +6,11 @@ reproducing a run is in these files.
 
 ## 1. Folder and file naming rules
 
-- **Folder**: `results/<YYYY-MM-DD_HH-MM-SS_microseconds>/` — a new folder is created for every run
-  and previous runs are never overwritten. All files in one folder share the same base name.
+- **Folder**: `results/<YYYY-MM-DD_HH-MM-SS_microseconds>/`, named by the time the run began — a new
+  folder is created for every run and previous runs are never overwritten. Runs that several
+  processes start in the same microsecond get folders of their own: a run that finds the name
+  taken has `_2`, `_3`, … added to it. The folder name is `meta.run_id`. All files in one folder
+  share the same base name.
 - **Base name (co-simulation)**
 
   ```

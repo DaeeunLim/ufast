@@ -30,6 +30,27 @@ def new_result_run_id() -> str:
     return datetime.now().strftime('%Y-%m-%d_%H-%M-%S_%f')
 
 
+def claim_result_run_id(results_dir: str, stamp: Optional[str] = None) -> str:
+    """Make the folder of a run, results_dir/<run_id>/, and return its run id.
+
+    The run id is `stamp` (the start time of the run from new_result_run_id(); the
+    time now if none is given), with _2, _3, ... added if a folder of that name is
+    there already. The folder is made by this call and by no other, so two runs never
+    share one, also when several processes start at the same moment.
+    """
+    stamp = stamp or new_result_run_id()
+    os.makedirs(results_dir, exist_ok=True)
+    number = 1
+    while True:
+        run_id = stamp if number == 1 else f"{stamp}_{number}"
+        try:
+            os.mkdir(os.path.join(results_dir, run_id))
+        except FileExistsError:
+            number += 1
+        else:
+            return run_id
+
+
 def categorize(lot_name: str) -> str:
     """LOT name → priority category."""
     if lot_name.startswith('SuperHotLot'):

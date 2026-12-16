@@ -18,7 +18,8 @@ folder per run (results/<run_id>/, about 85 MB for the default 24 runs); the `re
 column of the CSV names them, relative to the repository. One row of the CSV is one run of
     ufast-fromto dataset/case1.rail <demand file> --oht N --duration S --seed K
                  --deadlock-check-interval I --event-log
-Run one scenario at a time in a checkout: the folders of the runs are named by the clock.
+Scenarios that run at the same time need an --out of their own: the demand files and
+deadlock_stress.csv are written there.
 
 Columns of a run, besides its settings:
     requested, completed    transports asked for and delivered

@@ -73,8 +73,10 @@ PYTHONPATH=src python -m ufast.cosim.run [dataset_dir] [rail_file] [options]
 ### Output files
 
 See [output_files.md](output_files.md) for the field-level specification. Every run creates a new
-`results/<run_id>/` directory (`run_id` = `YYYY-MM-DD_HH-MM-SS_microseconds`). Previous runs are
-never overwritten, and all files in one directory share the same base name.
+`results/<run_id>/` directory (`run_id` = `YYYY-MM-DD_HH-MM-SS_microseconds`, the time the run
+began; `_2`, `_3`, … is added if a run that began in the same microsecond has that folder, so runs
+started together by several processes never share one). Previous runs are never overwritten, and
+all files in one directory share the same base name.
 
 **Base name (co-simulation)**
 

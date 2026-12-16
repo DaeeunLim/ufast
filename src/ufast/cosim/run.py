@@ -34,7 +34,7 @@ from ufast.production.file_instance import check_load_factor
 from ufast.cosim.amhs import (AMHSExecutor, add_deadlock_check_arg,
                               check_deadlock_interval)
 from ufast.cosim.equipment_mapping import infer_layout_dir, load_machine_equipment
-from ufast.cosim.results import new_result_run_id
+from ufast.cosim.results import claim_result_run_id, new_result_run_id
 from ufast.cosim.event_log import (EventLogPlugin, add_event_log_args, check_event_log_args,
                                    check_window, open_event_log)
 from ufast.cosim.warmup import WarmupPolicy
@@ -121,7 +121,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     event_log_sections adds every section entry.
     deadlock_check_interval_s (queue congestion model): seconds between two deadlock
     checks while a vehicle waits; 0 = no check, None = AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S."""
-    run_id = new_result_run_id()
+    started = new_result_run_id()       # the folder of the run is made when it is first used
+    run_id = None
     load_factor = check_load_factor(load_factor)
     deadlock_check_interval_s = check_deadlock_interval(
         AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S if deadlock_check_interval_s is None
@@ -261,6 +262,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     plugins = [CostPlugin()]
     if event_log:
         from ufast.cosim import results as results_module
+        run_id = claim_result_run_id(results_module.DEFAULT_RESULTS_DIR, started)
         amhs.event_log = open_event_log(results_module.DEFAULT_RESULTS_DIR, run_id,
                                         event_log_window, event_log_sections)
         plugins.append(EventLogPlugin(amhs.event_log))
@@ -308,6 +310,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     from ufast.cosim.results import (collect_results, save_results, auto_result_path,
                                 DEFAULT_RESULTS_DIR, save_csv_exports)
     from ufast.cosim.analyze import analyze_one
+    if run_id is None:
+        run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
     meta = {
         'mode': 'production',
         'run_id': run_id,
