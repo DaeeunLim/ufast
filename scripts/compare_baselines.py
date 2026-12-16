@@ -1,3 +1,20 @@
+"""Compare U-FAST with the baseline simulators PySCFabSim and LogiFabSim.
+
+Runs the three simulators under the same conditions (dataset, days, seed, dispatcher),
+brings their lot results to the same KPIs and writes to --out-dir one JSON file per run,
+the table summary_by_category.csv and one bar figure per dataset
+(graphs/<dataset>_baseline_comparison.png).
+
+- The baselines are not part of this repository: they run as subprocesses inside their
+  own checkouts (PYSC_DIR and LOGI_DIR below). Their results are cached in
+  results/baseline/ and reused by later calls with the same settings.
+- U-FAST runs as the subprocess `python -m ufast.cosim.run` and writes its run folders
+  to <out-dir>/ufast/. With --fills-source load no run is made: the newest existing
+  result with the same settings is taken (searched in results/ and <out-dir>/ufast/).
+
+The sweep over the OHT fleet size that used to be `--mode sweep` of this script is now
+the script scripts/run_sweep.py.
+"""
 from __future__ import annotations
 
 import argparse
@@ -6,12 +23,16 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 OUT_DIR = ROOT / "results" / "baseline_compare"
+# Results of the baseline simulators are kept here and reused (see cached_baseline).
+BASELINE_CACHE_DIR = ROOT / "results" / "baseline"
+# Where U-FAST runs write by default; searched by --fills-source load.
+UFAST_RESULTS_ROOT = ROOT / "results"
 # Baseline simulators are NOT part of this repository: they run as subprocesses
 # inside their own checkouts. Point these at your clones (env vars override).
 #   PySCFabSim : https://github.com/prosysscience/PySCFabSim-release  (MIT)
@@ -333,18 +354,132 @@ def run_logi(
     return result
 
 
-def _fills_result_path(dataset: str, days: int, oht: int, seed: int,
-                       machine_selection: str = "exact",
-                       static_warmup_days: float = 0.0,
-                       amhs_settling_days: float = 0.0,
-                       congestion: str = "queue") -> Path:
-    # Mirrors src/ufast/results.auto_result_path for fifo/fifo/{congestion}.
-    # A non-default machine_selection is separated from exact results by the '_ms{sel}' suffix.
-    ms = "" if machine_selection == "exact" else f"_ms{machine_selection}"
-    warmup = _warmup_suffix(static_warmup_days, amhs_settling_days)
-    cg = {"section_local": "sl", "global_tip": "gt", "off": "no"}.get(
-        congestion, congestion)
-    return ROOT / "results" / f"{dataset}_{days}d_{oht}oht_a0.05_fifo_fifo_{cg}{ms}{warmup}_s{seed}.json"
+# ─────────────────────────── U-FAST ───────────────────────────
+
+# The line with which `python -m ufast.cosim.run` reports its result file on stdout.
+UFAST_SAVED_MARKER = "[U-FAST] results saved: "
+
+# The settings (keys of the result meta) that identify a U-FAST run of this script.
+UFAST_SETTING_KEYS = (
+    "dataset_short", "days", "num_oht", "seed", "dispatcher", "congestion_model",
+    "machine_selection", "static_warmup_days", "amhs_settling_days", "idle_positioning",
+)
+# What a run of this script leaves at the default of ufast-run (run_fills gives no option
+# for it): a result that differs in one of these is another experiment, e.g. one of a
+# sweep in the same results folder. (The vehicle block is compared as a whole, see
+# default_vehicle_meta.)
+UFAST_FIXED_SETTINGS = {
+    "rail_short": "SMAT2022.rail",
+    "amhs_strategy": "fifo",
+    "alpha": 0.05,
+    "load_factor": 1.0,
+    "routing_model": "off",
+    "relocate_move": "on",
+    "handling": "on",
+    "deadlock_check_interval_s": 60.0,
+    "custom_strategies": {},
+}
+
+
+def default_vehicle_meta() -> dict[str, Any]:
+    """The vehicle block of the meta of a run without vehicle options: the values of
+    dataset/vehicle_spec.json (a result is compared with the values, since another spec
+    file can have the same file name)."""
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    from ufast.cosim.vehicle import load_vehicle_spec
+    return load_vehicle_spec().as_meta()
+
+
+def ufast_settings(dataset: str, days: int, oht: int, seed: int,
+                   dispatcher: str = "fifo", congestion: str = "queue",
+                   idle: str = "circulate", machine_selection: str = "exact",
+                   static_warmup_days: float = 0.0,
+                   amhs_settling_days: float = 0.0) -> dict[str, Any]:
+    """The meta entries a U-FAST result has when it was run with these settings."""
+    return {
+        "dataset_short": dataset,
+        "days": days,
+        "num_oht": oht,
+        "seed": seed,
+        "dispatcher": dispatcher,
+        "congestion_model": congestion,
+        "machine_selection": machine_selection,
+        "static_warmup_days": static_warmup_days,
+        "amhs_settling_days": amhs_settling_days,
+        "idle_positioning": idle,
+        **UFAST_FIXED_SETTINGS,
+        "vehicle": default_vehicle_meta(),
+    }
+
+
+def _same_setting(found: Any, wanted: Any) -> bool:
+    """Numbers are compared as floats (30 == 30.0), everything else as it is."""
+    if isinstance(wanted, bool) or isinstance(found, bool):
+        return found is wanted
+    if isinstance(wanted, (int, float)):
+        try:
+            return float(found) == float(wanted)
+        except (TypeError, ValueError):
+            return False
+    return found == wanted
+
+
+def ufast_meta_matches(meta: dict[str, Any], wanted: dict[str, Any]) -> bool:
+    """True if `meta` has every setting of `wanted` with the same value.
+
+    A setting that `meta` does not have at all does not match: it cannot be told how
+    that run was made. A dotted name ("vehicle.source") is an entry of a block."""
+    def found(key: str):
+        node: Any = meta
+        for part in ([key] if key in meta else key.split(".")):
+            if not isinstance(node, dict) or part not in node:
+                return False, None
+            node = node[part]
+        return True, node
+
+    for key, value in wanted.items():
+        there, got = found(key)
+        if not there or not _same_setting(got, value):
+            return False
+    return True
+
+
+def find_ufast_result(folders: Iterable[Path | str],
+                      wanted: dict[str, Any]) -> Path | None:
+    """The newest result file of a U-FAST production run with the settings `wanted`.
+
+    Looks at every *.json below `folders` (folders that do not exist are skipped) and
+    goes by the meta of the files, not by their names. Skipped are files that are not
+    results of the runner: no JSON object, no dict "meta", a mode other than
+    "production", or a "simulator" entry in the meta (those are the copies and caches
+    this script writes with write_result; they have no _lots.csv next to them).
+    Returns None if no file matches. "Newest" is by modification time."""
+    best: tuple[float, str] | None = None
+    seen: set[str] = set()
+    for folder in folders:
+        folder = Path(folder)
+        if not folder.is_dir():
+            continue
+        for path in folder.rglob("*.json"):
+            key = os.path.realpath(path)
+            if key in seen or path.name.startswith(".") or not path.is_file():
+                continue
+            seen.add(key)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                continue
+            meta = data.get("meta") if isinstance(data, dict) else None
+            if not isinstance(meta, dict) or meta.get("mode") != "production":
+                continue
+            if "simulator" in meta or not ufast_meta_matches(meta, wanted):
+                continue
+            candidate = (path.stat().st_mtime, str(path))
+            if best is None or candidate > best:
+                best = candidate
+    return Path(best[1]) if best else None
 
 
 def _fills_lot_rows(json_path: Path) -> dict[str, dict[str, Any]] | None:
@@ -374,23 +509,11 @@ def _fills_lot_rows(json_path: Path) -> dict[str, dict[str, Any]] | None:
     return rows
 
 
-def load_fills(dataset: str, days: int, oht: int, seed: int,
-               warmup_days: float = 0.0, machine_selection: str = "exact",
-               static_warmup_days: float = 0.0,
-               amhs_settling_days: float = 0.0,
-               congestion: str = "queue") -> dict[str, Any]:
-    path = _fills_result_path(
-        dataset, days, oht, seed, machine_selection,
-        static_warmup_days, amhs_settling_days, congestion)
-    if not path.exists():
-        candidates = [p for p in (ROOT / "results").glob(f"**/{path.name}") if not p.name.startswith(".")]
-        if candidates:
-            path = max(candidates, key=lambda p: p.stat().st_mtime)
-        else:
-            raise FileNotFoundError(
-                f"U-FAST result not found: {path}\n"
-                f"  → use --fills-source run to run it live first"
-            )
+def _load_ufast_result(path: Path, warmup_days: float = 0.0,
+                       static_warmup_days: float = 0.0,
+                       amhs_settling_days: float = 0.0) -> dict[str, Any]:
+    """Read one result file of the U-FAST runner and bring it to the common form."""
+    path = Path(path)
     with open(path, encoding="utf-8") as f:
         result = json.load(f)
     result["meta"]["simulator"] = "U-FAST"
@@ -410,19 +533,79 @@ def load_fills(dataset: str, days: int, oht: int, seed: int,
     return result
 
 
+def load_fills(dataset: str, days: int, oht: int, seed: int,
+               warmup_days: float = 0.0, machine_selection: str = "exact",
+               static_warmup_days: float = 0.0,
+               amhs_settling_days: float = 0.0,
+               congestion: str = "queue", dispatcher: str = "fifo",
+               idle: str = "circulate",
+               search_dirs: Iterable[Path | str] | None = None) -> dict[str, Any]:
+    """Load the newest existing U-FAST result with these settings (no run).
+
+    The result is found by its meta (find_ufast_result) below `search_dirs`; the
+    default is the results folder of the repository and the folder this script runs
+    U-FAST into by default. FileNotFoundError if no result has these settings.
+
+    `idle` is compared with the idle mode the run really used: a run asked to
+    circulate on a layout without a loop is recorded as "off".
+    """
+    if search_dirs is None:
+        search_dirs = [UFAST_RESULTS_ROOT, OUT_DIR / "ufast"]
+    folders = [Path(d) for d in search_dirs]
+    wanted = ufast_settings(dataset, days, oht, seed, dispatcher=dispatcher,
+                            congestion=congestion, idle=idle,
+                            machine_selection=machine_selection,
+                            static_warmup_days=static_warmup_days,
+                            amhs_settling_days=amhs_settling_days)
+    path = find_ufast_result(folders, wanted)
+    if path is None:
+        settings = ", ".join(
+            "vehicle=the values of dataset/vehicle_spec.json" if key == "vehicle"
+            else f"{key}={value}" for key, value in wanted.items())
+        raise FileNotFoundError(
+            f"No U-FAST result with these settings: {settings}\n"
+            f"  searched: {', '.join(str(d) for d in folders)}\n"
+            f"  (idle_positioning is the mode the run really used: 'circulate' on a "
+            f"layout without a loop is recorded as 'off')\n"
+            f"  → use --fills-source run to run it first"
+        )
+    print(f"[U-FAST] loading existing result: {path}")
+    return _load_ufast_result(path, warmup_days, static_warmup_days, amhs_settling_days)
+
+
+def _saved_result_path(stdout: str) -> Path | None:
+    """The result file a U-FAST run reports on stdout; None if it reports none."""
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if line.startswith(UFAST_SAVED_MARKER):
+            text = line[len(UFAST_SAVED_MARKER):].strip()
+            if not text:
+                return None
+            path = Path(text)
+            # the run is started in ROOT, so a relative path is relative to it
+            return path if path.is_absolute() else ROOT / path
+    return None
+
+
 def run_fills(dataset: str, days: int, oht: int, dispatcher: str, seed: int,
               warmup_days: float = 0.0, machine_selection: str = "exact",
               static_warmup_days: float = 0.0,
               amhs_settling_days: float = 0.0,
-              congestion: str = "queue") -> dict[str, Any]:
+              congestion: str = "queue", idle: str = "circulate",
+              results_dir: Path | str | None = None) -> dict[str, Any]:
     """Run the U-FAST co-sim live via `-m ufast.cosim.run`, then load its result JSON.
 
     Regenerating per seed means changing --seed just works without a manual
-    pre-run.  Uses fifo dispatcher / fifo AMHS strategy; the congestion
-    variant is pinned explicitly so the filename matches load_fills
-    (default queue = the representative blocking model; for the earlier delay-based
-    E1 results use --ufast-congestion section_local).
+    pre-run.  Uses the fifo AMHS strategy; the congestion model (default queue = the
+    representative blocking model; for the earlier delay-based E1 results use
+    --ufast-congestion section_local) and the idle mode are always given explicitly,
+    so the run does not depend on the defaults of the runner.
+
+    The run writes its folder <run_id>/ into `results_dir` (default: the folder
+    ufast/ of the default --out-dir). The result file is the one the run reports on
+    stdout; its name is never guessed.
     """
+    results_dir = os.path.abspath(results_dir if results_dir else OUT_DIR / "ufast")
     dataset_dir = f"dataset/{dataset}"
     rail_file = "dataset/SMAT2022.rail"
     cmd = [
@@ -433,43 +616,123 @@ def run_fills(dataset: str, days: int, oht: int, dispatcher: str, seed: int,
         "--machine-selection", machine_selection,
         "--static-warmup-days", str(static_warmup_days),
         "--amhs-settling-days", str(amhs_settling_days),
+        "--idle", idle,
+        "--results-dir", results_dir,
     ]
     env = {**os.environ, "PYTHONPATH": str(SRC)}
     print(f"[U-FAST] live run: {' '.join(cmd)} (cwd={ROOT})")
     proc = subprocess.run(cmd, cwd=str(ROOT), env=env,
                           text=True, capture_output=True, check=False)
+    stdout, stderr = proc.stdout or "", proc.stderr or ""
+    tail = f"STDOUT:\n{stdout[-2000:]}\nSTDERR:\n{stderr[-2000:]}"
     if proc.returncode != 0:
+        raise RuntimeError(f"U-FAST run failed (exit code {proc.returncode}).\n{tail}")
+    path = _saved_result_path(stdout)
+    if path is None:
         raise RuntimeError(
-            f"U-FAST run failed.\nSTDOUT:\n{proc.stdout[-2000:]}\nSTDERR:\n{proc.stderr[-2000:]}"
-        )
-    return load_fills(
-        dataset, days, oht, seed, warmup_days=warmup_days,
-        machine_selection=machine_selection,
-        static_warmup_days=static_warmup_days,
-        amhs_settling_days=amhs_settling_days,
-        congestion=congestion)
+            f"U-FAST run did not report its result file "
+            f"(no line '{UFAST_SAVED_MARKER}<path>' on stdout).\n{tail}")
+    if not path.is_file():
+        raise RuntimeError(f"U-FAST run reported a result file that does not exist: "
+                           f"{path}\n{tail}")
+    return _load_ufast_result(path, warmup_days, static_warmup_days, amhs_settling_days)
 
 
-def write_result(result: dict[str, Any], out_dir: Path) -> Path:
-    meta = result["meta"]
-    sim = meta["simulator"].lower()
+# ─────────────────────────── file names ───────────────────────────
+
+def baseline_file_name(simulator: str, dataset: str, days: int, seed: int,
+                       dispatcher: str = "fifo", alg: str = "l4m",
+                       cf_name: str | None = None) -> str:
+    """File name of a baseline result, in the cache and in --out-dir.
+
+    <simulator>_<dataset>_<days>d_s<seed>[_<cf>][_<dispatcher>][_<alg>].json
+    with <cf> for LogiFabSim only ("none" without a congestion factor), <dispatcher>
+    only when it is not fifo and <alg> only when it is not l4m, so that the names of
+    the default settings are the ones they have always been."""
+    sim = simulator.lower()
+    suffix = f"_{cf_name or 'none'}" if sim == "logifabsim" else ""
+    if dispatcher != "fifo":
+        suffix += f"_{dispatcher}"
+    if alg != "l4m":
+        suffix += f"_{alg}"
+    return f"{sim}_{dataset}_{days}d_s{seed}{suffix}.json"
+
+
+def ufast_file_name(meta: dict[str, Any]) -> str:
+    """File name of a U-FAST result in --out-dir, from the meta of the result.
+
+    u-fast_<dataset>_<days>d_s<seed>_<num_oht>oht[_<dispatcher>][_<congestion>]
+    [_idle<mode>][_<machine selection>][_sw<days>][_as<days>].json
+    A part in brackets is left out for the default (fifo, queue, circulate, exact,
+    no warm-up)."""
     dataset = meta.get("dataset_short") or meta.get("dataset")
-    days = meta["days"]
-    seed = meta["seed"]
-    suffix = ""
-    if sim == "logifabsim":
-        suffix = f"_{meta.get('congestion_factor') or 'none'}"
-    elif sim == "fills":
-        if meta.get("machine_selection", "exact") != "exact":
-            suffix += f"_{meta.get('machine_selection')}"
-        suffix += _warmup_suffix(
-            float(meta.get("static_warmup_days", 0.0) or 0.0),
-            float(meta.get("amhs_settling_days", 0.0) or 0.0),
-        )
-    path = out_dir / f"{sim}_{dataset}_{days}d_s{seed}{suffix}.json"
+    suffix = f"_{meta.get('num_oht', 0)}oht"
+    if meta.get("dispatcher", "fifo") != "fifo":
+        suffix += f"_{meta['dispatcher']}"
+    if meta.get("congestion_model", "queue") != "queue":
+        suffix += f"_{meta['congestion_model']}"
+    if meta.get("idle_positioning", "circulate") != "circulate":
+        suffix += f"_idle{meta['idle_positioning']}"
+    if meta.get("machine_selection", "exact") != "exact":
+        suffix += f"_{meta['machine_selection']}"
+    suffix += _warmup_suffix(
+        float(meta.get("static_warmup_days", 0.0) or 0.0),
+        float(meta.get("amhs_settling_days", 0.0) or 0.0),
+    )
+    return f"u-fast_{dataset}_{meta['days']}d_s{meta['seed']}{suffix}.json"
+
+
+def result_file_name(meta: dict[str, Any]) -> str:
+    """File name of a result of any of the three simulators, from its meta."""
+    sim = meta["simulator"].lower()
+    if sim == "u-fast":
+        return ufast_file_name(meta)
+    dataset = meta.get("dataset_short") or meta.get("dataset")
+    if sim in ("pyscfabsim", "logifabsim"):
+        return baseline_file_name(sim, dataset, meta["days"], meta["seed"],
+                                  dispatcher=meta.get("dispatcher") or "fifo",
+                                  alg=meta.get("alg") or "l4m",
+                                  cf_name=meta.get("congestion_factor"))
+    return f"{sim}_{dataset}_{meta['days']}d_s{meta['seed']}.json"
+
+
+def _write_json(result: dict[str, Any], path: Path) -> Path:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
     return path
+
+
+def write_result(result: dict[str, Any], out_dir: Path) -> Path:
+    return _write_json(result, Path(out_dir) / result_file_name(result["meta"]))
+
+
+def cached_baseline(cache_path: Path, label: str, dispatcher: str, alg: str,
+                    warmup_days: float, run) -> dict[str, Any]:
+    """The baseline result of `cache_path`, made by `run()` if it is not there yet.
+
+    `cache_path` is built with baseline_file_name, the same function that names the
+    files write_result writes. A file of that name that was made with another
+    dispatcher or alg (caches written before these were part of the name) is not
+    used: the baseline is run again and the file replaced."""
+    cache_path = Path(cache_path)
+    if cache_path.exists():
+        with open(cache_path, encoding="utf-8") as f:
+            result = json.load(f)
+        meta = result["meta"]
+        made_with = (meta.get("dispatcher", dispatcher), meta.get("alg", alg))
+        if made_with == (dispatcher, alg):
+            print(f"[baseline] Loading cached {label} from {cache_path.name}")
+            # Re-aggregate: the cache may have been written with another warm-up.
+            result["production"] = _aggregate_lots(result["lot_rows"], warmup_days)
+            meta["warmup_days"] = warmup_days
+            return result
+        print(f"[baseline] Cache {cache_path.name} was made with dispatcher/alg "
+              f"{'/'.join(made_with)}, not {dispatcher}/{alg}: running again")
+    print(f"[baseline] Running {label}")
+    result = run()
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(result, cache_path)
+    return result
 
 
 def make_summary(results: list[dict[str, Any]], out_dir: Path) -> Path:
@@ -491,6 +754,10 @@ def make_summary(results: list[dict[str, Any]], out_dir: Path) -> Path:
                 "days": days,
                 "seed": meta["seed"],
                 "variant": meta.get("congestion_factor", meta.get("congestion_model", "")) or "none",
+                "num_oht": meta.get("num_oht", ""),
+                "dispatcher": meta.get("dispatcher", ""),
+                "alg": meta.get("alg", ""),
+                "idle": meta.get("idle_positioning", ""),
                 "category": category,
                 "completed_total": completed_total,
                 **values,
@@ -528,6 +795,10 @@ def make_summary(results: list[dict[str, Any]], out_dir: Path) -> Path:
         "days",
         "seed",
         "variant",
+        "num_oht",
+        "dispatcher",
+        "alg",
+        "idle",
         "category",
         "completed_total",
         "throughput",
@@ -579,6 +850,37 @@ def load_existing_results(out_dir: Path) -> list[dict[str, Any]]:
     return results
 
 
+def _simulator_label(meta: dict[str, Any]) -> str:
+    sim = meta["simulator"]
+    if sim == "LogiFabSim":
+        return f"LogiFabSim:{meta.get('congestion_factor') or 'none'}"
+    return sim
+
+
+def series_labels(results: list[dict[str, Any]]) -> list[str]:
+    """The legend entries of the results of one figure: the simulator, and its settings
+    where two results have the same simulator (--summarize-only reads every result of
+    the folder, also those of earlier calls with other settings)."""
+    names = [_simulator_label(result["meta"]) for result in results]
+    labels = []
+    for name, result in zip(names, results):
+        if names.count(name) > 1:
+            meta = result["meta"]
+            parts = [f"{meta['num_oht']} OHTs"] if "num_oht" in meta else []
+            parts += [str(meta[key]) for key in ("dispatcher", "alg", "congestion_model",
+                                                 "idle_positioning", "machine_selection")
+                      if meta.get(key) not in (None, "")]
+            parts += [f"s{meta['seed']}", f"{meta['days']}d"]
+            parts += [f"{text} {meta[key]:g} d" for key, text in (
+                ("static_warmup_days", "static warm-up"), ("amhs_settling_days", "settling"))
+                if isinstance(meta.get(key), (int, float)) and meta[key] > 0]
+            name = f"{name} ({', '.join(parts)})"
+        labels.append(name)
+    # still the same: number them
+    return [f"{name} #{labels[:i].count(name) + 1}" if labels.count(name) > 1 else name
+            for i, name in enumerate(labels)]
+
+
 def make_graphs(results: list[dict[str, Any]], out_dir: Path) -> list[Path]:
     try:
         import matplotlib
@@ -597,12 +899,6 @@ def make_graphs(results: list[dict[str, Any]], out_dir: Path) -> list[Path]:
     for result in results:
         dataset = result["meta"].get("dataset_short") or result["meta"].get("dataset")
         by_dataset.setdefault(dataset, []).append(result)
-
-    def label_for(meta: dict[str, Any]) -> str:
-        sim = meta["simulator"]
-        if sim == "LogiFabSim":
-            return f"LogiFabSim:{meta.get('congestion_factor') or 'none'}"
-        return sim
 
     colors = {
         "PySCFabSim": "#6b7280",
@@ -639,10 +935,9 @@ def make_graphs(results: list[dict[str, Any]], out_dir: Path) -> list[Path]:
             len(dataset_results),
         )
 
+        labels = series_labels(dataset_results)
         for ax, (metric, title, ylabel) in zip(axes, metrics):
-            for result, offset in zip(dataset_results, offsets):
-                meta = result["meta"]
-                label = label_for(meta)
+            for result, offset, label in zip(dataset_results, offsets, labels):
                 by_cat = result["production"]["by_category"]
                 values = [
                     (by_cat.get(category) or {}).get(metric, 0.0)
@@ -674,7 +969,12 @@ def make_graphs(results: list[dict[str, Any]], out_dir: Path) -> list[Path]:
             ax.spines[["top", "right"]].set_visible(False)
             if metric == "on_time_pct":
                 ax.set_ylim(0, 110)
-        axes[-1].legend(frameon=False, loc="best")
+        handles, names = axes[-1].get_legend_handles_labels()
+        if any("(" in name for name in names):
+            # entries that name their settings are wider than a panel: below the panels
+            fig.legend(handles, names, frameon=False, loc="outside lower center", ncol=1)
+        else:
+            axes[-1].legend(frameon=False, loc="best")
 
         path = graph_dir / f"{dataset.lower()}_baseline_comparison.png"
         fig.savefig(path, dpi=180, bbox_inches="tight")
@@ -684,232 +984,38 @@ def make_graphs(results: list[dict[str, Any]], out_dir: Path) -> list[Path]:
     return written
 
 
-# ─────────────────────────── E2: OHT sweep ───────────────────────────
-# U-FAST simulates a discrete OHT fleet, so transport KPIs respond to fleet
-# size.  PySCFabSim has no transport; LogiFabSim models transport via a static
-# CF(load) function with no notion of vehicles (max_transport_load fixed at
-# 300) — so both are OHT-independent reference lines.  The sweep shows the
-# fleet-size dependence only U-FAST captures.
-
-def _overall_avg(result: dict[str, Any], key: str, warmup_days: float = 0.0) -> float:
-    """Throughput-unweighted mean of a per-lot field (in days) from lot_rows."""
-    rows = result.get("lot_rows") or {}
-    if warmup_days and warmup_days > 0:
-        cut = warmup_days * 86400
-        rows = {k: v for k, v in rows.items() if v.get("done_at", float("-inf")) >= cut}
-    vals = [v[key] for v in rows.values() if key in v]
-    return sum(vals) / len(vals) if vals else 0.0
+# LogiFabSim congestion-factor variants of --logi-cf: name -> (cf, cf_max).
+LOGI_CF_OPTIONS = {
+    "none": (None, None),
+    "flat": ("flat", 2),
+    "linear": ("linear", 1),
+    "exp": ("exp", 2),
+}
 
 
-def _overall_throughput(result: dict[str, Any], warmup_days: float = 0.0) -> int:
-    rows = result.get("lot_rows") or {}
-    if warmup_days and warmup_days > 0:
-        cut = warmup_days * 86400
-        rows = {k: v for k, v in rows.items() if v.get("done_at", float("-inf")) >= cut}
-    return len(rows)
-
-
-def run_oht_sweep(dataset: str, days: int, oht_list: list[int], dispatcher: str,
-                  seed: int, warmup_days: float, logi_cf: list[str],
-                  baseline_py: str | None, out_dir: Path,
-                  machine_selection: str = "exact",
-                  static_warmup_days: float = 0.0,
-                  amhs_settling_days: float = 0.0) -> dict[str, Any]:
-    """Sweep OHT count for U-FAST; run PySC/Logi once as OHT-independent refs."""
-    cf_options = {"none": (None, None), "flat": ("flat", 2),
-                  "linear": ("linear", 1), "exp": ("exp", 2)}
-
-    # U-FAST — one live run per fleet size.
-    fills_points = []
-    for oht in oht_list:
-        r = run_fills(dataset, days, oht, dispatcher, seed, warmup_days=warmup_days,
-                      machine_selection=machine_selection,
-                      static_warmup_days=static_warmup_days,
-                      amhs_settling_days=amhs_settling_days,
-                      congestion=congestion)
-        write_result(r, out_dir)
-        amhs = r.get("amhs", {})
-        equipment = r.get("equipment", {})
-        fills_points.append({
-            "oht": oht,
-            "lot_transport_s": _overall_avg(r, "transport_time", warmup_days) * 86400,
-            "amhs_congestion_factor": amhs.get("avg_congestion_factor", 1.0),
-            "amhs_transport_s": amhs.get("avg_transport_s", 0.0),
-            "amhs_free_flow_s": amhs.get("avg_free_flow_s", 0.0),
-            "amhs_oht_wait_s": amhs.get("avg_oht_wait_s", 0.0),
-            "amhs_empty_travel_s": amhs.get("avg_empty_travel_s", 0.0),
-            "amhs_loaded_travel_s": amhs.get("avg_loaded_travel_s", 0.0),
-            "amhs_delivery_s": amhs.get("avg_delivery_s", 0.0),
-            "max_queue": amhs.get("max_queue", 0),
-            "avg_starvation_s": equipment.get("avg_starvation_s", 0.0),
-            "p95_starvation_s": equipment.get("p95_starvation_s", 0.0),
-            "breakdown_count": equipment.get("breakdown_count", 0),
-            "breakdown_time_s": equipment.get("breakdown_time_s", 0.0),
-            "pm_count": equipment.get("pm_count", 0),
-            "pm_time_s": equipment.get("pm_time_s", 0.0),
-            "throughput": _overall_throughput(r, warmup_days),
-            "avg_cycle_days": _overall_avg(r, "CT", warmup_days),
-            "wall_time_s": r["meta"].get("wall_time_s", 0.0),
-        })
-
-    # LogiFabSim — once per CF variant (OHT-independent).  Effective CF level
-    # = variant transport / none transport.
-    logi_points = {}
-    logi_none_transport = None
-    for cf_name in logi_cf:
-        cf, cf_max = cf_options[cf_name]
-        r = run_logi(dataset, days, dispatcher, seed, "l4m", cf, cf_max,
-                     max_transport_load=300, python=baseline_py, warmup_days=warmup_days)
-        write_result(r, out_dir)
-        t = _overall_avg(r, "transport_time", warmup_days) * 86400
-        logi_points[cf_name] = {
-            "lot_transport_s": t,
-            "throughput": _overall_throughput(r, warmup_days),
-            "avg_cycle_days": _overall_avg(r, "CT", warmup_days),
-        }
-        if cf_name == "none":
-            logi_none_transport = t
-    for cf_name, p in logi_points.items():
-        p["effective_cf"] = (p["lot_transport_s"] / logi_none_transport
-                             if logi_none_transport else None)
-
-    # PySCFabSim — once (static transport, no congestion).
-    pysc_point = None
-    r = run_pysc(dataset, days, dispatcher, seed, "l4m",
-                 python=baseline_py, warmup_days=warmup_days)
-    write_result(r, out_dir)
-    pysc_point = {
-        "lot_transport_s": _overall_avg(r, "transport_time", warmup_days) * 86400,
-        "throughput": _overall_throughput(r, warmup_days),
-        "avg_cycle_days": _overall_avg(r, "CT", warmup_days),
-    }
-
-    sweep = {
-        "meta": {"dataset": dataset, "days": days, "seed": seed,
-                 "warmup_days": warmup_days, "oht_list": oht_list,
-                 "static_warmup_days": static_warmup_days,
-                 "amhs_settling_days": amhs_settling_days},
-        "fills": fills_points,
-        "logifabsim": logi_points,
-        "pyscfabsim": pysc_point,
-    }
-    with open(out_dir / f"sweep_{dataset}_{days}d_s{seed}.json", "w", encoding="utf-8") as f:
-        json.dump(sweep, f, indent=2, ensure_ascii=False)
-    _write_sweep_csv(sweep, out_dir)
-    make_sweep_graphs(sweep, out_dir)
-    return sweep
-
-
-def _write_sweep_csv(sweep: dict[str, Any], out_dir: Path) -> Path:
-    import csv as _csv
-    path = out_dir / f"sweep_{sweep['meta']['dataset']}_{sweep['meta']['days']}d.csv"
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = _csv.writer(f)
-        w.writerow(["simulator", "variant", "oht", "lot_transport_s",
-                    "congestion_factor", "throughput", "avg_cycle_days", "wall_time_s"])
-        for p in sweep["fills"]:
-            w.writerow(["U-FAST", "", p["oht"], round(p["lot_transport_s"], 1),
-                        round(p["amhs_congestion_factor"], 4), p["throughput"],
-                        round(p["avg_cycle_days"], 2), round(p["wall_time_s"], 1)])
-        for cf_name, p in sweep["logifabsim"].items():
-            w.writerow(["LogiFabSim", cf_name, "", round(p["lot_transport_s"], 1),
-                        round(p["effective_cf"], 4) if p.get("effective_cf") else "",
-                        p["throughput"], round(p["avg_cycle_days"], 2), ""])
-        pp = sweep["pyscfabsim"]
-        if pp:
-            w.writerow(["PySCFabSim", "", "", round(pp["lot_transport_s"], 1), "",
-                        pp["throughput"], round(pp["avg_cycle_days"], 2), ""])
-    return path
-
-
-def make_sweep_graphs(sweep: dict[str, Any], out_dir: Path) -> Path | None:
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except Exception as exc:
-        print(f"Skipping sweep graphs: {exc}")
-        return None
-
-    graph_dir = out_dir / "graphs"
-    graph_dir.mkdir(parents=True, exist_ok=True)
-    dataset = sweep["meta"]["dataset"]
-    fp = sorted(sweep["fills"], key=lambda p: p["oht"])
-    ohts = [p["oht"] for p in fp]
-    logi = sweep["logifabsim"]
-    pysc = sweep["pyscfabsim"]
-    cf_colors = {"none": "#94a3b8", "linear": "#60a5fa",
-                 "flat": "#fbbf24", "exp": "#1d4ed8"}
-
-    fig, axes = plt.subplots(2, 2, figsize=(13, 9), constrained_layout=True)
-    fig.suptitle(f"{dataset}: transport/KPI vs OHT fleet size "
-                 f"({sweep['meta']['days']}d, warmup {sweep['meta']['warmup_days']}d)",
-                 fontsize=14, fontweight="bold")
-
-    def hlines(ax, value_fn):
-        for cf_name, p in logi.items():
-            v = value_fn(p)
-            if v is None:
-                continue
-            ax.axhline(v, ls="--", lw=1.3, color=cf_colors.get(cf_name, "#64748b"),
-                       label=f"LogiFabSim:{cf_name}")
-        if pysc and value_fn(pysc) is not None:
-            ax.axhline(value_fn(pysc), ls=":", lw=1.3, color="#6b7280",
-                       label="PySCFabSim")
-
-    # (0,0) lot transport time vs OHT
-    ax = axes[0][0]
-    ax.plot(ohts, [p["lot_transport_s"] for p in fp], "o-", color="#dc2626",
-            lw=2, label="U-FAST")
-    hlines(ax, lambda p: p.get("lot_transport_s"))
-    ax.set_title("Avg transport time per lot")
-    ax.set_xlabel("OHT count"); ax.set_ylabel("seconds")
-
-    # (0,1) congestion factor vs OHT
-    ax = axes[0][1]
-    ax.plot(ohts, [p["amhs_congestion_factor"] for p in fp], "o-", color="#dc2626",
-            lw=2, label="U-FAST (emergent)")
-    hlines(ax, lambda p: p.get("effective_cf"))
-    ax.set_title("Congestion factor (transport / free-flow)")
-    ax.set_xlabel("OHT count"); ax.set_ylabel("CF")
-
-    # (1,0) throughput vs OHT
-    ax = axes[1][0]
-    ax.plot(ohts, [p["throughput"] for p in fp], "o-", color="#dc2626", lw=2, label="U-FAST")
-    hlines(ax, lambda p: p.get("throughput"))
-    ax.set_title("Throughput (post-warmup window)")
-    ax.set_xlabel("OHT count"); ax.set_ylabel("lots")
-
-    # (1,1) cycle time vs OHT
-    ax = axes[1][1]
-    ax.plot(ohts, [p["avg_cycle_days"] for p in fp], "o-", color="#dc2626", lw=2, label="U-FAST")
-    hlines(ax, lambda p: p.get("avg_cycle_days"))
-    ax.set_title("Avg cycle time")
-    ax.set_xlabel("OHT count"); ax.set_ylabel("days")
-
-    for row in axes:
-        for ax in row:
-            ax.grid(color="#e5e7eb")
-            ax.spines[["top", "right"]].set_visible(False)
-    axes[0][1].legend(frameon=False, fontsize=8, loc="best")
-
-    path = graph_dir / f"{dataset.lower()}_oht_sweep.png"
-    fig.savefig(path, dpi=180, bbox_inches="tight")
-    plt.close(fig)
-    return path
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser()
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run PySCFabSim, LogiFabSim and U-FAST under the same conditions and "
+                    "compare their KPIs (summary_by_category.csv in --out-dir and one "
+                    "figure per dataset in its graphs/ folder).",
+        epilog="For a sweep over the OHT fleet size (the former --mode sweep) use "
+               "scripts/run_sweep.py.",
+    )
     parser.add_argument("--days", type=int, default=30)
     parser.add_argument("--datasets", nargs="+", default=["HVLM", "LVHM", "LVLM"])
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--dispatcher", default="fifo")
     parser.add_argument("--alg", default="l4m", choices=["l4m", "m4l"])
-    parser.add_argument("--oht", type=int, default=100)
+    parser.add_argument("--oht", type=int, default=100,
+                        help="U-FAST OHT fleet size (for several fleet sizes see "
+                             "scripts/run_sweep.py).")
     parser.add_argument("--simulators", nargs="+", default=["pysc", "logi", "fills"])
     parser.add_argument("--logi-cf", nargs="+", default=["none"])
-    parser.add_argument("--out-dir", default=str(OUT_DIR))
+    parser.add_argument(
+        "--out-dir", default=str(OUT_DIR),
+        help="Folder for the result files, the summary and the figures. U-FAST runs "
+             "write their run folders to <out-dir>/ufast/.",
+    )
     parser.add_argument("--summarize-only", action="store_true")
     parser.add_argument(
         "--baseline-python", default=None,
@@ -924,12 +1030,19 @@ def main() -> int:
              "use section_local for the delay-based comparison).",
     )
     parser.add_argument(
+        "--ufast-idle", default="circulate", choices=["off", "on", "circulate"],
+        help="U-FAST idle mode, passed to the run as --idle (default circulate).",
+    )
+    parser.add_argument(
         "--fills-source", default="run", choices=["run", "load"],
-        help="run = live run via -m ufast.cosim.run (regenerated per seed), load = load an existing result JSON.",
+        help="run = live run via -m ufast.cosim.run (regenerated per seed), load = take "
+             "the newest existing result with the same settings (found by its meta in "
+             "results/ and <out-dir>/ufast/).",
     )
     parser.add_argument(
         "--warmup-days", type=float, default=0.0,
-        help="Warm-up period before steady state (days). Only lots whose done_at is after this time are aggregated.",
+        help="Warm-up period before steady state (days). Only lots whose done_at is "
+             "after this time are aggregated.",
     )
     parser.add_argument(
         "--static-warmup-days", type=float, default=0.0,
@@ -941,17 +1054,14 @@ def main() -> int:
     )
     parser.add_argument(
         "--machine-selection", default="exact", choices=["exact", "nearest"],
-        help="U-FAST machine selection: exact (exact route, default) / nearest (rough, fast, approximate transport).",
+        help="U-FAST machine selection: exact (exact route, default) / nearest (rough, "
+             "fast, approximate transport).",
     )
-    parser.add_argument(
-        "--mode", default="compare", choices=["compare", "sweep"],
-        help="compare = 3-way KPI comparison (E1), sweep = OHT sweep + CF overlay (E2).",
-    )
-    parser.add_argument(
-        "--oht-list", nargs="+", type=int, default=[20, 30, 50, 100, 200],
-        help="List of U-FAST OHT fleet sizes in sweep mode (E2).",
-    )
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     effective_warmup_days = max(
         args.warmup_days,
         args.static_warmup_days + args.amhs_settling_days,
@@ -966,26 +1076,9 @@ def main() -> int:
             f"State this difference in the paper when comparing runtimes."
         )
 
-    if args.mode == "sweep":
-        out_dir = Path(args.out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        logi_cf = args.logi_cf if args.logi_cf != ["none"] else ["none", "linear", "flat", "exp"]
-        for dataset in args.datasets:
-            sweep = run_oht_sweep(
-                dataset, args.days, args.oht_list, args.dispatcher, args.seed,
-                effective_warmup_days, logi_cf, baseline_py, out_dir,
-                machine_selection=args.machine_selection,
-                static_warmup_days=args.static_warmup_days,
-                amhs_settling_days=args.amhs_settling_days,
-            )
-            print(f"[sweep] {dataset}: U-FAST {len(sweep['fills'])} fleet sizes, "
-                  f"Logi {len(sweep['logifabsim'])} CF variants → {out_dir}")
-        return 0
-
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    baseline_cache_dir = ROOT / "results" / "baseline"
-    baseline_cache_dir.mkdir(parents=True, exist_ok=True)
+    ufast_dir = out_dir / "ufast"
     results = []
     written = []
 
@@ -994,50 +1087,33 @@ def main() -> int:
     else:
         for dataset in args.datasets:
             if "pysc" in args.simulators:
-                pysc_filename = f"pyscfabsim_{dataset}_{args.days}d_s{args.seed}.json"
-                pysc_cache_path = baseline_cache_dir / pysc_filename
-                if pysc_cache_path.exists():
-                    print(f"[baseline] Loading cached PySCFabSim for {dataset} ({args.days}d) from {pysc_cache_path.name}")
-                    with open(pysc_cache_path, encoding="utf-8") as f:
-                        result = json.load(f)
-                    # Re-aggregate warmup if necessary
-                    result["production"] = _aggregate_lots(result["lot_rows"], effective_warmup_days)
-                    result["meta"]["warmup_days"] = effective_warmup_days
-                else:
-                    print(f"[baseline] Running PySCFabSim for {dataset} ({args.days}d)")
-                    result = run_pysc(dataset, args.days, args.dispatcher, args.seed,
-                                      args.alg, python=baseline_py,
-                                      warmup_days=effective_warmup_days)
-                    write_result(result, baseline_cache_dir)
+                result = cached_baseline(
+                    BASELINE_CACHE_DIR / baseline_file_name(
+                        "PySCFabSim", dataset, args.days, args.seed,
+                        dispatcher=args.dispatcher, alg=args.alg),
+                    f"PySCFabSim for {dataset} ({args.days}d)",
+                    args.dispatcher, args.alg, effective_warmup_days,
+                    lambda: run_pysc(dataset, args.days, args.dispatcher, args.seed,
+                                     args.alg, python=baseline_py,
+                                     warmup_days=effective_warmup_days),
+                )
                 results.append(result)
                 written.append(write_result(result, out_dir))
 
             if "logi" in args.simulators:
-                cf_options = {
-                    "none": (None, None),
-                    "flat": ("flat", 2),
-                    "linear": ("linear", 1),
-                    "exp": ("exp", 2),
-                }
                 for cf_name in args.logi_cf:
-                    cf, cf_max = cf_options[cf_name]
-                    logi_filename = f"logifabsim_{dataset}_{args.days}d_s{args.seed}_{cf_name}.json"
-                    logi_cache_path = baseline_cache_dir / logi_filename
-                    if logi_cache_path.exists():
-                        print(f"[baseline] Loading cached LogiFabSim ({cf_name}) for {dataset} ({args.days}d) from {logi_cache_path.name}")
-                        with open(logi_cache_path, encoding="utf-8") as f:
-                            result = json.load(f)
-                        # Re-aggregate warmup if necessary
-                        result["production"] = _aggregate_lots(result["lot_rows"], effective_warmup_days)
-                        result["meta"]["warmup_days"] = effective_warmup_days
-                    else:
-                        print(f"[baseline] Running LogiFabSim ({cf_name}) for {dataset} ({args.days}d)")
-                        result = run_logi(
+                    cf, cf_max = LOGI_CF_OPTIONS[cf_name]
+                    result = cached_baseline(
+                        BASELINE_CACHE_DIR / baseline_file_name(
+                            "LogiFabSim", dataset, args.days, args.seed,
+                            dispatcher=args.dispatcher, alg=args.alg, cf_name=cf_name),
+                        f"LogiFabSim ({cf_name}) for {dataset} ({args.days}d)",
+                        args.dispatcher, args.alg, effective_warmup_days,
+                        lambda: run_logi(
                             dataset, args.days, args.dispatcher, args.seed, args.alg,
                             cf, cf_max, max_transport_load=300, python=baseline_py,
-                            warmup_days=effective_warmup_days,
-                        )
-                        write_result(result, baseline_cache_dir)
+                            warmup_days=effective_warmup_days),
+                    )
                     results.append(result)
                     written.append(write_result(result, out_dir))
 
@@ -1049,14 +1125,19 @@ def main() -> int:
                                        machine_selection=args.machine_selection,
                                        static_warmup_days=args.static_warmup_days,
                                        amhs_settling_days=args.amhs_settling_days,
-                                       congestion=args.ufast_congestion)
+                                       congestion=args.ufast_congestion,
+                                       idle=args.ufast_idle,
+                                       results_dir=ufast_dir)
                 else:
                     result = load_fills(dataset, args.days, args.oht, args.seed,
                                         warmup_days=effective_warmup_days,
                                         machine_selection=args.machine_selection,
                                         static_warmup_days=args.static_warmup_days,
                                         amhs_settling_days=args.amhs_settling_days,
-                                        congestion=args.ufast_congestion)
+                                        congestion=args.ufast_congestion,
+                                        dispatcher=args.dispatcher,
+                                        idle=args.ufast_idle,
+                                        search_dirs=[UFAST_RESULTS_ROOT, ufast_dir])
                 results.append(result)
                 written.append(write_result(result, out_dir))
 

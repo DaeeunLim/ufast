@@ -341,9 +341,10 @@ def print_summary(groups: List[Dict[str, Any]], metrics_filter: List[str]):
         parts = [str(cfg.get("dataset_short") or cfg.get("dataset") or cfg.get("fromto_short")
                      or cfg.get("rail_short") or "?")]
         varying = g.get("varying", "")
+        named = {part.split("=", 1)[0] for part in varying.split("; ")}
         for name, key in (("days", "days"), ("OHT", "num_oht"), ("dispatcher", "dispatcher"),
                           ("strategy", "amhs_strategy")):
-            if key in cfg and f"{key}=" not in varying:
+            if key in cfg and key not in named:
                 parts.append(f"{name}={cfg[key]}")
         if varying:
             parts.append(varying)

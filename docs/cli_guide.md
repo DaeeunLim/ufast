@@ -212,16 +212,21 @@ python scripts/compare_baselines.py [options]
 | `--simulators` | `list` | `pysc` / `logi` / `fills`<br>(multiple allowed) | `["pysc", "logi", "fills"]` | **Simulators to evaluate and compare**. When analysing cached data you can select only specific simulators to control the run time. |
 | `--logi-cf` | `list` | `none` / `flat` / `linear` / `exp` | `["none"]` | List of LogiFabSim logistics congestion factor (CF) options. |
 | `--out-dir` | `str` | folder path | `results/baseline_compare` | Directory where the plots and summary tables (`.csv`, `.png`) are stored. |
-| `--summarize-only` | `flag` | enabled when `--summarize-only` is given | `False` | **Report regeneration mode**. Use when you only want to rebuild the plots and summary report from the per-simulator result JSON files already stored in `--out-dir`, without re-running the simulations. |
+| `--summarize-only` | `flag` | enabled when `--summarize-only` is given | `False` | **Report regeneration mode**. Use when you only want to rebuild the plots and summary report from the per-simulator result JSON files already stored in `--out-dir`, without re-running the simulations. Every result file of the folder is read, also those of earlier calls with other settings: the table has the columns `num_oht`, `dispatcher`, `alg` and `idle`, and the figure names the settings of results of the same simulator in its legend (fleet, rule, congestion model, idle mode, machine selection, seed, days, and a warm-up that is not zero). |
 | `--baseline-python` | `str` | executable path | `None` | **Python interpreter used for the baseline simulators only**. A separate interpreter (e.g. the path to a `PyPy3` binary) can be given for baseline performance comparison or fast measurement. If not given, the baselines run with the same Python as U-FAST. |
-| `--fills-source` | `str` | `run`<br>`load` | `run` | **How U-FAST results are obtained**.<br>• `run`: run a fresh U-FAST simulation live and compare.<br>• `load`: load U-FAST result files from a previous run present in the cache or output path. |
+| `--fills-source` | `str` | `run`<br>`load` | `run` | **How U-FAST results are obtained**.<br>• `run`: run a fresh U-FAST simulation and compare; its run folder is written to `<out-dir>/ufast/`.<br>• `load`: no run; the newest result under `results/` or `<out-dir>/ufast/` whose settings (dataset, days, fleet, seed, dispatcher, congestion model, machine selection, warm-up, idle mode) are the ones asked for is taken, and it is an error if there is none. A result made with another value of an option this script does not set (rail layout, AMHS strategy, `--alpha`, `--load-factor`, routing, relocate move, handling, deadlock check interval, custom strategies, vehicle options or another vehicle spec file: the vehicle values are compared with those of `dataset/vehicle_spec.json`) is not taken. |
 | `--warmup-days` | `float` | positive real | `0.0` | **Period excluded from statistics** (days). Filters out the unstable lot-completion statistics of the initial warm-up period so that only steady-state data enter the KPIs. |
 | `--static-warmup-days` | `float` | positive real | `0.0` | Static warm-up days passed to the U-FAST co-sim run. |
 | `--amhs-settling-days` | `float` | positive real | `0.0` | AMHS settling days passed to the U-FAST co-sim run. |
 | `--machine-selection` | `str` | `exact`<br>`nearest` | `exact` | Tool selection mode passed to the U-FAST co-sim run. |
 | `--ufast-congestion` | `str` | `queue`<br>`section_local`<br>`global_tip`<br>`off` | `queue` | Congestion model passed to the U-FAST co-sim run. |
-| `--mode` | `str` | `compare`<br>`sweep` | `compare` | **Operating mode**.<br>• `compare`: performs the 3-way KPI comparison and draws the performance tables and plots.<br>• `sweep`: runs the fleet-size sweep over the number of OHTs and produces the Logi CF overlay plot. |
-| `--oht-list` | `list` | list of integers | `[20, 30, 50, 100, 200]` | List of OHT fleet sizes to test with U-FAST in `sweep` mode. |
+| `--ufast-idle` | `str` | `off`<br>`on`<br>`circulate` | `circulate` | Idle mode passed to the U-FAST co-sim run. It is always written in the U-FAST command (`--idle <mode>`). |
+
+The script makes one run per simulator (one seed). For a grid of U-FAST runs with several seeds
+(the former `--mode sweep` of this script, e.g. over the fleet size), reference runs of the
+baselines with several seeds and the figures of the paper, see `scripts/run_sweep.py`,
+`scripts/baseline_reference.py` and `scripts/make_paper_figures.py` in
+[scripts/README.md](../scripts/README.md).
 
 ---
 
@@ -232,8 +237,10 @@ so with the same random seed and horizon they guarantee fully deterministic resu
 
 To avoid wasting simulation time, the following caching policy is therefore applied.
 1. Before running a simulation, `compare_baselines.py` scans the `results/baseline/` directory.
-2. If a cache file of the form `[simulator]_[dataset]_[days]d_s[seed]_[cf].json` exists, **the
-   simulator is not run and the cached data are restored immediately**.
+2. If a cache file of the form `[simulator]_[dataset]_[days]d_s[seed]_[cf].json` exists (`[cf]`
+   for LogiFabSim only; `_[dispatcher]` is added for a rule other than `fifo` and `_[alg]` for
+   `m4l`), **the simulator is not run and the cached data are restored immediately**. A cache is
+   used for runs of the same length only.
 3. On restore, statistics-exclusion periods passed on the CLI such as `--warmup-days` are
    re-aggregated on the fly, so the aggregation window can be adjusted flexibly even with a cache.
 4. If no cache exists, the full simulation is run once and written to the cache directory
@@ -241,9 +248,9 @@ To avoid wasting simulation time, the following caching policy is therefore appl
 
 > [!TIP]
 > **Using a large baseline cache:**
-> Build the long-horizon (e.g. 365-day) baseline data once in advance; then, while rapidly tuning
-> U-FAST control strategies (`--machine-selection nearest` etc.), the baseline comparison plots can
-> be produced in about one second each time.
+> Build the baseline data of the length you compare over once in advance; then, while rapidly
+> tuning U-FAST control strategies (`--machine-selection nearest` etc.), the baseline side of the
+> comparison plots is restored in about one second each time.
 
 > [!NOTE]
 > **Congestion model vs. routing option.** Route selection and the physical driving simulation are
@@ -282,18 +289,20 @@ simulators PySC and Logi and stores them permanently in the `results/baseline/` 
 python scripts/compare_baselines.py --days 365 --simulators pysc logi --datasets HVLM LVHM LVLM
 ```
 
-### 📈 Scenario D: U-FAST performance comparison from cached data
-Restores and loads the already built 365-day baseline cache, runs only U-FAST quickly for 60 days
-(with a 50-day warm-up), and aggregates the performance of the three engines into a 3-way
-comparison plot and CSV.
+### 📈 Scenario D: 3-way comparison over 60 days
+Runs the three simulators for 60 days (the baselines are restored from the cache if they were run
+for 60 days before; U-FAST with a 50-day static warm-up), leaves out the lots completed in the
+first 50 days, and aggregates the performance of the three engines into a 3-way comparison plot
+and CSV.
 ```bash
 python scripts/compare_baselines.py --days 60 --static-warmup-days 50 --warmup-days 50 --machine-selection nearest --simulators pysc logi fills
 ```
 
 ### 🔍 Scenario E: performance sweep over the OHT fleet size
-Gradually increases the number of OHT vehicles from 20 to 200 to collect the U-FAST performance
-trend, and produces a visualisation that overlays the Logi CF (congestion factor) options to compare
-logistics bottleneck behaviour.
+Runs U-FAST with 20 to 200 OHT vehicles, three seeds each and four runs at a time, into one results
+folder, and prints the mean and the 95% confidence interval of the main KPIs per fleet size, with
+tests between the fleet sizes. `python scripts/make_paper_figures.py --out figs --fleet results/fleet30`
+draws the trend. See [scripts/README.md](../scripts/README.md) for the experiments of the paper.
 ```bash
-python scripts/compare_baselines.py --days 30 --mode sweep --oht-list 20 50 100 150 200 --datasets HVLM
+python scripts/run_sweep.py --out results/fleet30 --seeds 3 --jobs 4 --grid oht=20,50,100,150,200 --fixed days=30 amhs-settling-days=10
 ```

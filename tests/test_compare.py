@@ -204,6 +204,12 @@ def test_the_aggregate_says_in_what_its_groups_differ(tmp_path, capsys):
     assert ("HVLM | days=7.0 | OHT=100 | dispatcher=fifo | strategy=fifo | load_factor=1.2; "
             "vehicle.length_mm=<absent>; vehicle.source=vehicle_spec.json") in out
     assert "95% CI [" in out
+    # a setting whose name ends like a column of the heading does not hide that column
+    groups = aggregate_runs(_runs({"fifo": FIFO}, measurement_start_days=1.0)
+                            + _runs({"fifo": EDD}, measurement_start_days=2.0))
+    aggregate.print_summary(groups, ["production.completed"])
+    assert ("HVLM | days=7.0 | OHT=100 | dispatcher=fifo | strategy=fifo | "
+            "measurement_start_days=2.0") in capsys.readouterr().out
     # groups told apart by the columns the table already has need no extra label
     groups = aggregate_runs(_runs({"fifo": FIFO, "edd": EDD}) + _runs({"fifo": SPT}, oht=60))
     assert [g["varying"] for g in groups] == ["", "", ""]

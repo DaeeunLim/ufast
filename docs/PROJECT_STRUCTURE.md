@@ -21,7 +21,7 @@ repo/
 ├── tests/               # pytest suite
 ├── results/             # experiment results (generated, git-ignored)
 ├── logs/                # GUI run logs (generated, git-ignored)
-├── external/            # (optional, not bundled) baseline simulator checkouts for scripts/compare_baselines.py
+├── external/            # (optional, not bundled) baseline simulator checkouts for scripts/compare_baselines.py and baseline_reference.py
 └── src/
     └── ufast/           # ★ distributed package (details below)
 ```
@@ -68,17 +68,19 @@ Each subpackage has its own `README.md` (the route package uses `ROUTE_MANAGER.m
 | Folder | Content |
 |------|------|
 | `results/` | CLI run outputs: `results/<run_id>/` per run, `results/aggregate/` from `ufast-aggregate`, `results/compare/` from `ufast-compare`, `results/baseline/` cache and `results/baseline_compare/` figures from `scripts/compare_baselines.py` |
-| `logs/` | GUI run outputs (`logs/logistics/`, `logs/replay/`, `logs/production/`) and batch-script logs |
+| `logs/` | GUI run outputs (`logs/logistics/`, `logs/replay/`, `logs/production/`). The logs of `scripts/run_sweep.py` are in `logs/` of its `--out` folder |
 
 ## scripts/ details
 
 | Script | Role |
 |------|------|
-| `compare_baselines.py` | U-FAST vs baselines (PySCFabSim, LogiFabSim) benchmark under identical conditions. Baselines are not bundled; see `scripts/README.md` |
+| `run_sweep.py` | Experiment runner: a grid of `ufast-run` options × seeds into one results folder, with the aggregate tables and tests |
+| `baseline_reference.py` | Reference runs of the baseline simulators (PySCFabSim, LogiFabSim) for several seeds, written in the layout of a U-FAST result |
+| `make_paper_figures.py` | The validation figure and the fleet-sweep figure of the paper from result files (matplotlib) |
+| `compare_baselines.py` | U-FAST vs baselines (PySCFabSim, LogiFabSim) benchmark under identical conditions, one seed. Baselines are not bundled; see `scripts/README.md` |
 | `verify_fast_route.py` | Verifies that the C Dijkstra engine and the pure-Python implementation yield identical costs |
 | `deadlock_stress.py` | Deadlock scenario: logistics-only runs with demand that makes deadlocks occur, for several deadlock check intervals (0 = no check), with seven checks of the outcome |
 | `make_queue_blocking_heatmap.py` / `make_queue_occupancy_heatmap.py` | Per-section blocking / occupancy heatmaps of the queue model on the rail layout (matplotlib) |
-| `exp5_queue_fleet_sweep.sh` | Example experiment batch: OHT fleet sweep × seeds with the queue model |
 
 ## Entry point summary
 
