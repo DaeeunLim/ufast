@@ -35,7 +35,8 @@ from ufast.route import (RouteManager, SectionNodeBridge, Dispatcher,
 from ufast.common.rail_io import load_rail_file
 from ufast.common.fromto_parser import load_fromto
 from ufast.paths import DATASET_DIR
-from ufast.cosim.results import claim_result_run_id, new_result_run_id, DEFAULT_RESULTS_DIR
+from ufast.cosim.results import (claim_result_run_id, new_result_run_id, resolve_results_dir,
+                                 DEFAULT_RESULTS_DIR)
 
 
 # periodic idle repositioning interval (sim seconds)
@@ -70,6 +71,7 @@ def run_legacy_fromto(
     viz: bool = False,
     strategy: str = 'nearest',
     strict: bool = False,
+    results_dir: Optional[str] = None,
 ) -> dict:
     """
     Run a fromto-driven simulation headlessly.
@@ -83,11 +85,14 @@ def run_legacy_fromto(
         enable_idle_repo: whether to call IDLE OHT repositioning periodically
         verbose: print progress
         strict: abort the run if fromto equipment is missing from the rail EQ list
+        results_dir: folder the run folder <run_id>/ is made in (None: results/ of the
+            repository, DEFAULT_RESULTS_DIR of this module)
 
     Returns:
         result summary dict
     """
     started = new_result_run_id()       # the folder of the run is made when the run is over
+    results_dir = resolve_results_dir(results_dir, DEFAULT_RESULTS_DIR)
     import random
     random.seed(seed)
 
@@ -186,7 +191,7 @@ def run_legacy_fromto(
                                auto_result_path, save_csv_exports)
     from ufast.cosim.analyze import analyze_one
 
-    run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
+    run_id = claim_result_run_id(results_dir, started)
     meta = {
         'mode': 'fromto',
         'run_id': run_id,
@@ -209,7 +214,7 @@ def run_legacy_fromto(
     if viz and recorder is not None:
         import json
         traj_path = _trajectory_out_path(rail_file, fromto_file, num_oht,
-                                         sim_duration_s, seed, strategy, run_id)
+                                         sim_duration_s, seed, strategy, run_id, results_dir)
         os.makedirs(os.path.dirname(traj_path), exist_ok=True)
         trajectory_data = recorder.build_log_data()
         with open(traj_path, 'w', encoding='utf-8') as f:
@@ -220,7 +225,7 @@ def run_legacy_fromto(
 
     # ── Unified results / analyze ──
     results = collect_fromto_results(meta, vc, ds, trajectory_data)
-    out_path = save_results(results, auto_result_path(DEFAULT_RESULTS_DIR, meta))
+    out_path = save_results(results, auto_result_path(results_dir, meta))
     # Fromto mode can only export the trip CSV (kpi/lots/machines are production-only)
     if recorder is not None and recorder.trips:
         csv_paths = save_csv_exports(out_path, trip_log=recorder.trips)
@@ -261,10 +266,10 @@ def run_legacy_fromto(
 
 
 def _trajectory_out_path(rail_file, fromto_file, num_oht, duration, seed, strategy,
-                         run_id):
+                         run_id, results_dir):
     rail_name = os.path.splitext(os.path.basename(rail_file))[0]
     fromto_name = os.path.splitext(os.path.basename(fromto_file))[0]
-    return os.path.join(DEFAULT_RESULTS_DIR, run_id,
+    return os.path.join(results_dir, run_id,
                         f"fromto_{rail_name}_{fromto_name}"
                         f"_{int(duration)}s_{num_oht}oht_{strategy}"
                         f"_s{seed}_trajectories.json")

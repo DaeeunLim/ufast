@@ -51,6 +51,51 @@ def claim_result_run_id(results_dir: str, stamp: Optional[str] = None) -> str:
             return run_id
 
 
+def resolve_results_dir(results_dir: Optional[str] = None, default: Optional[str] = None) -> str:
+    """The folder the run folders <run_id>/ are made in.
+
+    results_dir is the folder asked for (--results-dir); without one it is `default`,
+    and without that DEFAULT_RESULTS_DIR. Nothing is made here. ValueError if the name
+    is empty or is that of something that is not a folder, or if the folder cannot be
+    made or written to (a run finds that out here, not when it saves its result).
+    """
+    if results_dir is None:
+        results_dir = DEFAULT_RESULTS_DIR if default is None else default
+    results_dir = os.fspath(results_dir)
+    if not results_dir.strip():
+        raise ValueError("the results folder has no name")
+    if os.path.lexists(results_dir) and not os.path.isdir(results_dir):
+        raise ValueError(f"the results folder {results_dir} is not a folder")
+    # the folder itself, or the nearest folder above it that is there
+    there = os.path.abspath(results_dir)
+    while not os.path.lexists(there) and os.path.dirname(there) != there:
+        there = os.path.dirname(there)
+    if not os.path.isdir(there):
+        raise ValueError(f"the results folder {results_dir} cannot be made: {there} is not "
+                         f"a folder")
+    if not os.access(there, os.W_OK | os.X_OK):
+        raise ValueError(f"the results folder {results_dir} cannot be "
+                         + ("written to" if there == os.path.abspath(results_dir)
+                            else f"made: no permission to write to {there}"))
+    return results_dir
+
+
+def results_dir_arg(text: str) -> str:
+    """argparse type of --results-dir."""
+    import argparse
+    try:
+        return resolve_results_dir(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
+def add_results_dir_arg(group) -> None:
+    """The --results-dir option of a runner."""
+    group.add_argument('--results-dir', type=results_dir_arg, default=None, metavar='DIR',
+                       help='write the run folder <run_id>/ in DIR instead of results/ of the '
+                            'repository (made if missing), e.g. one folder per experiment')
+
+
 def categorize(lot_name: str) -> str:
     """LOT name → priority category."""
     if lot_name.startswith('SuperHotLot'):

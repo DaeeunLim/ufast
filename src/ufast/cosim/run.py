@@ -34,7 +34,8 @@ from ufast.production.file_instance import check_load_factor
 from ufast.cosim.amhs import (AMHSExecutor, add_deadlock_check_arg,
                               check_deadlock_interval)
 from ufast.cosim.equipment_mapping import infer_layout_dir, load_machine_equipment
-from ufast.cosim.results import claim_result_run_id, new_result_run_id
+from ufast.cosim.results import (claim_result_run_id, new_result_run_id, resolve_results_dir,
+                                 add_results_dir_arg)
 from ufast.cosim.event_log import (EventLogPlugin, add_event_log_args, check_event_log_args,
                                    check_window, open_event_log)
 from ufast.cosim.warmup import WarmupPolicy
@@ -115,14 +116,18 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               event_log: bool = False,
               event_log_window=None,
               event_log_sections: bool = False,
-              deadlock_check_interval_s: Optional[float] = None):
-    """event_log writes <result>_events.csv (see ufast.cosim.event_log);
+              deadlock_check_interval_s: Optional[float] = None,
+              results_dir: Optional[str] = None):
+    """The results go to <results_dir>/<run_id>/; results_dir = None is results/ of the
+    repository (ufast.cosim.results.DEFAULT_RESULTS_DIR).
+    event_log writes <result>_events.csv (see ufast.cosim.event_log);
     event_log_window = (start, end) in days limits it to a part of the run and
     event_log_sections adds every section entry.
     deadlock_check_interval_s (queue congestion model): seconds between two deadlock
     checks while a vehicle waits; 0 = no check, None = AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S."""
     started = new_result_run_id()       # the folder of the run is made when it is first used
     run_id = None
+    results_dir = resolve_results_dir(results_dir)
     load_factor = check_load_factor(load_factor)
     deadlock_check_interval_s = check_deadlock_interval(
         AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S if deadlock_check_interval_s is None
@@ -261,9 +266,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
     # Plugins: CostPlugin (KPI) + machine activity recording (when viz)
     plugins = [CostPlugin()]
     if event_log:
-        from ufast.cosim import results as results_module
-        run_id = claim_result_run_id(results_module.DEFAULT_RESULTS_DIR, started)
-        amhs.event_log = open_event_log(results_module.DEFAULT_RESULTS_DIR, run_id,
+        run_id = claim_result_run_id(results_dir, started)
+        amhs.event_log = open_event_log(results_dir, run_id,
                                         event_log_window, event_log_sections)
         plugins.append(EventLogPlugin(amhs.event_log))
     machine_plugin = None
@@ -308,10 +312,10 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
 
     # ── Save results + print analysis ──
     from ufast.cosim.results import (collect_results, save_results, auto_result_path,
-                                DEFAULT_RESULTS_DIR, save_csv_exports)
+                                     save_csv_exports)
     from ufast.cosim.analyze import analyze_one
     if run_id is None:
-        run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
+        run_id = claim_result_run_id(results_dir, started)
     meta = {
         'mode': 'production',
         'run_id': run_id,
@@ -341,7 +345,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         'dispatch_steps': steps,
     }
     results = collect_results(instance, amhs, meta)
-    out_path = save_results(results, auto_result_path(DEFAULT_RESULTS_DIR, meta))
+    out_path = save_results(results, auto_result_path(results_dir, meta))
     # Also export the 4 CSVs (skipped automatically when there is no data)
     csv_paths = save_csv_exports(
         out_path,
@@ -361,7 +365,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
 
     # ── Visualisation (layout + OHT trajectories + machine activity replay) ──
     if viz:
-        traj_path = out_path.replace('.json', '_trajectories.json')
+        traj_path = out_path[:-len('.json')] + '_trajectories.json'
         try:
             from ufast.viz.trajectory import TrajectoryLog
             activities = machine_plugin.activities if machine_plugin else []
@@ -486,6 +490,7 @@ def _build_arg_parser():
     g = p.add_argument_group('output')
     g.add_argument('--viz', action='store_true',
                    help='record trajectories and open the Rerun viewer')
+    add_results_dir_arg(g)
     add_event_log_args(p, 'days')
 
     p.add_argument('--strict', action='store_true',
@@ -531,7 +536,8 @@ def _run_cli(a):
               strict=a.strict,
               event_log=a.event_log,
               event_log_window=a.event_log_window,
-              event_log_sections=a.event_log_sections)
+              event_log_sections=a.event_log_sections,
+              results_dir=a.results_dir)
 
 
 if __name__ == '__main__':

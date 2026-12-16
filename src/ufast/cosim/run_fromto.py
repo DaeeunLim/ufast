@@ -25,7 +25,8 @@ from ufast.cosim.amhs import (AMHSExecutor, add_deadlock_check_arg,
                               check_deadlock_interval)
 from ufast.cosim.fromto_amhs import setup_fromto_amhs
 from ufast.cosim.idle_circulation import outer_ring
-from ufast.cosim.results import claim_result_run_id, new_result_run_id, DEFAULT_RESULTS_DIR
+from ufast.cosim.results import (claim_result_run_id, new_result_run_id, resolve_results_dir,
+                                 add_results_dir_arg, DEFAULT_RESULTS_DIR)
 from ufast.cosim.event_log import (add_event_log_args, check_event_log_args, check_window,
                                    open_event_log)
 from ufast.cosim.vehicle import (VehicleSpec, load_vehicle_spec,
@@ -45,11 +46,13 @@ def run_fromto(rail_file: str, fromto_file: str, *,
                viz: bool = False, strict: bool = False,
                verbose: bool = True,
                event_log: bool = False, event_log_window=None,
-               event_log_sections: bool = False) -> dict:
+               event_log_sections: bool = False,
+               results_dir: Optional[str] = None) -> dict:
     """Run FromTo demand headlessly with AMHSExecutor (blocking engine).
 
     Returns: result summary dict (including result_path). The result JSON is saved
-    under results/<run_id>/. event_log writes <result>_events.csv (see
+    under <results_dir>/<run_id>/; results_dir = None is results/ of the repository
+    (DEFAULT_RESULTS_DIR of this module). event_log writes <result>_events.csv (see
     ufast.cosim.event_log); event_log_window = (start, end) in seconds limits it to
     a part of the run and event_log_sections adds every section entry.
     deadlock_check_interval_s (queue congestion model): seconds between two deadlock
@@ -57,6 +60,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
     """
     started = new_result_run_id()       # the folder of the run is made when it is first used
     run_id = None
+    results_dir = resolve_results_dir(results_dir, DEFAULT_RESULTS_DIR)
     check_window(event_log_window, sim_duration_s, 'seconds')
     deadlock_check_interval_s = check_deadlock_interval(
         AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S if deadlock_check_interval_s is None
@@ -148,8 +152,8 @@ def run_fromto(rail_file: str, fromto_file: str, *,
 
     # ── next-event loop ──
     if event_log:
-        run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
-        amhs.event_log = open_event_log(DEFAULT_RESULTS_DIR, run_id, event_log_window,
+        run_id = claim_result_run_id(results_dir, started)
+        amhs.event_log = open_event_log(results_dir, run_id, event_log_window,
                                         event_log_sections)
     t0 = time.time()
     try:
@@ -167,7 +171,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
                                      auto_result_path, save_csv_exports)
     from ufast.cosim.analyze import analyze_one
     if run_id is None:
-        run_id = claim_result_run_id(DEFAULT_RESULTS_DIR, started)
+        run_id = claim_result_run_id(results_dir, started)
     meta = {
         'mode': 'fromto',
         'engine': 'amhs',
@@ -193,7 +197,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         'events_processed': heap.processed,
     }
     results = collect_fromto_amhs_results(meta, amhs, sim_duration_s)
-    out_path = save_results(results, auto_result_path(DEFAULT_RESULTS_DIR, meta))
+    out_path = save_results(results, auto_result_path(results_dir, meta))
     csv_paths = save_csv_exports(out_path, trip_log=amhs.trip_log,
                                  kpi_snapshots=amhs.kpi_snapshots)
     log(f"[fromto] results saved: {out_path}")
@@ -210,7 +214,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
 
     traj_path = ''
     if viz:
-        traj_path = out_path.replace('.json', '_trajectories.json')
+        traj_path = out_path[:-len('.json')] + '_trajectories.json'
         try:
             from ufast.viz.trajectory import TrajectoryLog
             traj_log = TrajectoryLog.from_amhs_log(
@@ -287,6 +291,7 @@ def _build_arg_parser():
     g = p.add_argument_group('output')
     g.add_argument('--viz', action='store_true',
                    help='record trajectories and open the Rerun viewer')
+    add_results_dir_arg(g)
     add_event_log_args(p, 'seconds')
     p.add_argument('--strict', action='store_true',
                    help='abort if the FromTo table references equipment '
@@ -311,7 +316,8 @@ def main():
             strategy = a.strategy if a.strategy != 'fifo' else 'nearest'
             run_legacy_fromto(a.rail, a.fromto, num_oht=a.oht,
                               sim_duration_s=a.duration, seed=a.seed,
-                              viz=a.viz, strategy=strategy, strict=a.strict)
+                              viz=a.viz, strategy=strategy, strict=a.strict,
+                              results_dir=a.results_dir)
             return
         run_fromto(a.rail, a.fromto, num_oht=a.oht, sim_duration_s=a.duration,
                    seed=a.seed, amhs_strategy=a.strategy,
@@ -325,7 +331,8 @@ def main():
                    vehicle_spec=spec_from_args(a),
                    handling=(a.handling == 'on'), viz=a.viz, strict=a.strict,
                    event_log=a.event_log, event_log_window=a.event_log_window,
-                   event_log_sections=a.event_log_sections)
+                   event_log_sections=a.event_log_sections,
+                   results_dir=a.results_dir)
     except ConsistencyError as e:
         sys.exit(f"[fromto] ❌ --strict: {e}")
 

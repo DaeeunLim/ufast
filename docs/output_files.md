@@ -10,7 +10,9 @@ reproducing a run is in these files.
   folder is created for every run and previous runs are never overwritten. Runs that several
   processes start in the same microsecond get folders of their own: a run that finds the name
   taken has `_2`, `_3`, … added to it. The folder name is `meta.run_id`. All files in one folder
-  share the same base name.
+  share the same base name. `--results-dir DIR` (`ufast-run`, `ufast-fromto`) writes the run
+  folder in `DIR` instead of `results/`, so that the runs of one experiment are in one folder;
+  `DIR` is not written to `meta`.
 - **Base name (co-simulation)**
 
   ```
