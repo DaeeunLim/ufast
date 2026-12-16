@@ -17,7 +17,7 @@ repo/
 ├── docs/                # user documentation (this file, CLI guide, output file specification)
 ├── examples/            # 5 custom strategy plugin examples (templates for the five slots)
 ├── strategies/          # your own strategy files (.py/.pkl), found by bare name (git-ignored)
-├── scripts/             # experiment batches, baseline benchmark, heatmap figures, engine check
+├── scripts/             # experiment batches, baseline benchmark, heatmap figures, engine check, deadlock scenario
 ├── tests/               # pytest suite
 ├── results/             # experiment results (generated, git-ignored)
 ├── logs/                # GUI run logs (generated, git-ignored)
@@ -76,6 +76,7 @@ Each subpackage has its own `README.md` (the route package uses `ROUTE_MANAGER.m
 |------|------|
 | `compare_baselines.py` | U-FAST vs baselines (PySCFabSim, LogiFabSim) benchmark under identical conditions. Baselines are not bundled; see `scripts/README.md` |
 | `verify_fast_route.py` | Verifies that the C Dijkstra engine and the pure-Python implementation yield identical costs |
+| `deadlock_stress.py` | Deadlock scenario: logistics-only runs with demand that makes deadlocks occur, for several deadlock check intervals (0 = no check), with seven checks of the outcome |
 | `make_queue_blocking_heatmap.py` / `make_queue_occupancy_heatmap.py` | Per-section blocking / occupancy heatmaps of the queue model on the rail layout (matplotlib) |
 | `exp5_queue_fleet_sweep.sh` | Example experiment batch: OHT fleet sweep × seeds with the queue model |
 

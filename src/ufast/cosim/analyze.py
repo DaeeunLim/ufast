@@ -266,9 +266,12 @@ def _fromto_transport_summary(results: Dict[str, Any]):
         print(f"  avg wait for OHT : {a.get('avg_oht_wait_s', 0):.1f} s | "
               f"p95 delivery {a.get('delivery_p95_s', 0):.1f} s")
         print(f"  OHT utilisation  : {100 * a.get('avg_utilization', 0):.1f}%")
+        # waits that have not ended when the run ends are not in these numbers
         print(f"  blocking events {a.get('blocked_events', 0):,} / "
-              f"{a.get('blocked_time_s', 0):,.0f}s | "
-              f"deadlocks resolved by forced admission {a.get('deadlock_forced', 0)}")
+              f"{a.get('blocked_time_s', 0):,.0f}s | " + (
+                  "no deadlock check (--deadlock-check-interval 0)"
+                  if results.get('meta', {}).get('deadlock_check_interval_s') == 0 else
+                  f"entries forced by deadlock checks {a.get('deadlock_forced', 0)}"))
 
 
 # ── Main ─────────────────────────────────────────────────────

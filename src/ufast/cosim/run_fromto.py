@@ -15,11 +15,14 @@ from __future__ import annotations
 import os
 import sys
 import time
+from typing import Optional
 
 from ufast.paths import DATASET_DIR
 from ufast.route import RouteManager, SectionNodeBridge
 from ufast.route.logistics_logger import get_logistics_logger
 from ufast.common.fromto_parser import load_fromto
+from ufast.cosim.amhs import (AMHSExecutor, add_deadlock_check_arg,
+                              check_deadlock_interval)
 from ufast.cosim.fromto_amhs import setup_fromto_amhs
 from ufast.cosim.idle_circulation import outer_ring
 from ufast.cosim.results import new_result_run_id, DEFAULT_RESULTS_DIR
@@ -33,6 +36,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
                num_oht: int = 50, sim_duration_s: float = 3600.0,
                seed: int = 0, amhs_strategy: str = 'nearest',
                congestion_model: str = 'queue', congestion_alpha: float = 0.05,
+               deadlock_check_interval_s: Optional[float] = None,
                idle_positioning: str = 'circulate', routing_model: str = 'off',
                custom_routing_path: str = '', custom_assignment_path: str = '',
                custom_idle_path: str = '', custom_routing_cost_path: str = '',
@@ -48,9 +52,14 @@ def run_fromto(rail_file: str, fromto_file: str, *,
     under results/<run_id>/. event_log writes <result>_events.csv (see
     ufast.cosim.event_log); event_log_window = (start, end) in seconds limits it to
     a part of the run and event_log_sections adds every section entry.
+    deadlock_check_interval_s (queue congestion model): seconds between two deadlock
+    checks while a vehicle waits; 0 = no check, None = AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S.
     """
     run_id = new_result_run_id()
     check_window(event_log_window, sim_duration_s, 'seconds')
+    deadlock_check_interval_s = check_deadlock_interval(
+        AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S if deadlock_check_interval_s is None
+        else deadlock_check_interval_s)
     if vehicle_spec is None:
         vehicle_spec = load_vehicle_spec()
     log = print if verbose else (lambda *a, **k: None)
@@ -102,7 +111,8 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         record_trajectory=viz, oht_footprint_mm=vehicle_spec.footprint_mm,
         line_speed_mm_s=vehicle_spec.line_speed_mm_s,
         curve_speed_mm_s=vehicle_spec.curve_speed_mm_s,
-        circulation_ring=circulation_ring)
+        circulation_ring=circulation_ring,
+        deadlock_check_interval_s=deadlock_check_interval_s)
     if handling:
         amhs.set_handling_time(vehicle_spec.load_time_s,
                                vehicle_spec.unload_time_s, seed=seed)
@@ -115,6 +125,9 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         caps = amhs.section_capacity.values()
         log(f"[fromto] congestion model: queue (blocking) — section capacity "
             f"min {min(caps)} / max {max(caps)}")
+        log("[fromto] deadlock check: " + (
+            f"every {amhs.deadlock_check_interval_s:g} s while a vehicle waits"
+            if amhs.deadlock_check_interval_s else "off (a deadlock is not resolved)"))
     else:
         log(f"[fromto] congestion model: {congestion_model} (α={congestion_alpha})")
     log(f"[fromto] Idle positioning: {idle_positioning}" + (
@@ -165,6 +178,7 @@ def run_fromto(rail_file: str, fromto_file: str, *,
         'strategy': amhs_strategy,
         'congestion_model': congestion_model,
         'alpha': congestion_alpha,
+        'deadlock_check_interval_s': deadlock_check_interval_s,
         'idle_positioning': idle_positioning,
         'routing_model': routing_model,
         'handling': 'on' if handling else 'off',
@@ -245,6 +259,7 @@ def _build_arg_parser():
                         'blocking with deadlock resolution)')
     g.add_argument('--alpha', type=float, default=0.05,
                    help='congestion factor alpha (delay models)')
+    add_deadlock_check_arg(g)
     g.add_argument('--idle', choices=('off', 'on', 'circulate'), default='circulate',
                    help='idle-vehicle positioning: circulate keeps idle OHTs driving '
                         'round the outermost rails of the layout, occupying the rail '
@@ -297,6 +312,7 @@ def main():
         run_fromto(a.rail, a.fromto, num_oht=a.oht, sim_duration_s=a.duration,
                    seed=a.seed, amhs_strategy=a.strategy,
                    congestion_model=a.congestion, congestion_alpha=a.alpha,
+                   deadlock_check_interval_s=a.deadlock_check_interval,
                    idle_positioning=a.idle, routing_model=a.routing,
                    custom_routing_path=a.custom_routing,
                    custom_assignment_path=a.custom_assignment,

@@ -54,6 +54,7 @@ def setup_fromto_amhs(
     line_speed_mm_s: float = 5000.0,
     curve_speed_mm_s: float = 1000.0,
     circulation_ring=None,
+    deadlock_check_interval_s: Optional[float] = None,
 ) -> Tuple[AMHSExecutor, HeapInstance]:
     """Initialise an AMHSExecutor + HeapInstance for a fromto simulation.
 
@@ -84,6 +85,7 @@ def setup_fromto_amhs(
         line_speed_mm_s=line_speed_mm_s,
         curve_speed_mm_s=curve_speed_mm_s,
         circulation_ring=circulation_ring,
+        deadlock_check_interval_s=deadlock_check_interval_s,
     )
     amhs.instance = heap   # inject HeapInstance in place of UFastInstance
     amhs.schedule_first_reposition(0.0)

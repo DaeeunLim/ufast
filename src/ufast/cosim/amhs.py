@@ -37,6 +37,7 @@ Event-queue flow (per transport):
   → ArriveEvent(dest_section) at t_d  — on_deliver callback, OHT idle
 """
 from __future__ import annotations
+import math
 import random
 from collections import deque, defaultdict
 from typing import Callable, Deque, Dict, List, Optional, Set, Tuple
@@ -201,6 +202,44 @@ class CirculationStartEvent:
         self.executor.start_circulation(self.timestamp)
 
 
+# Seconds between two deadlock checks while a vehicle waits at a full section, unless
+# another interval is given (AMHSExecutor(deadlock_check_interval_s=...)).
+DEADLOCK_CHECK_INTERVAL_S = 60.0
+
+
+def check_deadlock_interval(seconds) -> float:
+    """The time between two deadlock checks: 0 (no check) or at least one second."""
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError, OverflowError):
+        value = math.nan
+    if not (math.isfinite(value) and (value == 0 or value >= 1)):
+        raise ValueError("the deadlock check interval must be 0 (no check) or at least "
+                         f"1 second, not {seconds!r}")
+    return abs(value)        # "-0" is 0
+
+
+def _deadlock_interval_arg(text: str) -> float:
+    import argparse
+    try:
+        return check_deadlock_interval(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"must be 0 (no check) or at least 1 second, not {text!r}")
+
+
+def add_deadlock_check_arg(group):
+    """--deadlock-check-interval, the same for ufast-run and ufast-fromto."""
+    group.add_argument('--deadlock-check-interval', type=_deadlock_interval_arg,
+                       default=DEADLOCK_CHECK_INTERVAL_S, metavar='SECONDS',
+                       help='queue congestion model: simulated seconds (0, or 1 or more) '
+                            'between two checks for a deadlock (vehicles waiting for each '
+                            'other in a circle) while any vehicle waits at a full section; one '
+                            'vehicle of a circle that is found is let into the full '
+                            'section. 0 = no check: a circle that cannot open by '
+                            'itself stays, and its vehicles wait to the end of the run')
+
+
 class DeadlockCheckEvent:
     """'queue' model only — periodic deadlock check while any OHT is blocked."""
 
@@ -236,8 +275,9 @@ class AMHSExecutor:
     #                     the section capacity (= ⌊section length / OHT footprint⌋) is
     #                     exceeded, entry is *blocked* and vehicles wait FIFO → they
     #                     enter in order as space frees up. Circular waits (deadlocks)
-    #                     are detected by a periodic check and resolved by forced
-    #                     admission (counted as deadlock_forced). Congestion emerges as
+    #                     are detected by a periodic check (every
+    #                     deadlock_check_interval_s while a vehicle waits) and resolved
+    #                     by forced admission (counted as deadlock_forced). Congestion emerges as
     #                     back-pressure queueing rather than as a delay. Slow for long
     #                     full-fab experiments because of the large event count.
     #                     Note: unlike the GUI model, IDLE OHTs are not counted as
@@ -258,6 +298,12 @@ class AMHSExecutor:
     # Share of the places on the outer ring that circulating idle OHTs may take up.
     # An idle OHT that finds the ring this full parks where it is, as with 'off'.
     CIRCULATION_FILL = 0.5
+    # Seconds between two deadlock checks unless the constructor, run_ufast or
+    # run_fromto is given another interval (0 = no check: a deadlock stays).
+    DEADLOCK_CHECK_INTERVAL_S = DEADLOCK_CHECK_INTERVAL_S
+    # the interval of this executor; None (an executor made without __init__) = the
+    # constant above
+    deadlock_check_interval_s = None
 
     def __init__(self, route_manager, kinematics, num_oht: int,
                  oht_start_nodes: List[str],
@@ -273,8 +319,12 @@ class AMHSExecutor:
                  oht_footprint_mm: float = 909.0,
                  line_speed_mm_s: float = 5000.0,
                  curve_speed_mm_s: float = 1000.0,
-                 circulation_ring: Optional[List[str]] = None):
+                 circulation_ring: Optional[List[str]] = None,
+                 deadlock_check_interval_s: Optional[float] = None):
         self.rm = route_manager
+        self.deadlock_check_interval_s = check_deadlock_interval(
+            self.DEADLOCK_CHECK_INTERVAL_S if deadlock_check_interval_s is None
+            else deadlock_check_interval_s)
         self._cruise_routes: Dict[Tuple[str, int], tuple] = {}   # cruise legs, cached
         # Outermost one-way loop of the layout (idle_circulation.outer_ring), the stops
         # where a cruise leg ends, and each ring node's first position on the ring.
@@ -1133,8 +1183,6 @@ class AMHSExecutor:
         self.bridge.clear_route_cost_cache()
 
     # ── 'queue' model: wait-queue wake + deadlock handling ───
-    DEADLOCK_CHECK_INTERVAL_S = 60.0
-
     def _wake_waiters(self, sec: int, now: float):
         """Admit vehicles from the head of the FIFO queue when space frees up in sec.
 
@@ -1193,11 +1241,18 @@ class AMHSExecutor:
         stats['delivery'].append(delivery)
 
     def _schedule_deadlock_check(self, now: float):
+        """Plan the next deadlock check, deadlock_check_interval_s from now, unless one
+        is planned already. With an interval of 0 there is none: a circle of waiting
+        vehicles that cannot open by itself then stays to the end of the run."""
         if self._deadlock_check_pending or self.instance is None:
             return
+        interval = self.deadlock_check_interval_s
+        if interval is None:
+            interval = self.DEADLOCK_CHECK_INTERVAL_S
+        if interval <= 0:
+            return
         self._deadlock_check_pending = True
-        self.instance.add_event(DeadlockCheckEvent(
-            now + self.DEADLOCK_CHECK_INTERVAL_S, self))
+        self.instance.add_event(DeadlockCheckEvent(now + interval, self))
 
     def check_deadlocks(self, t: float):
         """Find wait-for cycles among blocked vehicles and resolve them by forced admission.

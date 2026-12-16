@@ -13,6 +13,7 @@ import re
 import statistics
 import sys
 import time
+from typing import Optional
 
 # Support running the file directly (python src/ufast/cosim/run.py) — add src to sys.path
 _SRC = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -30,7 +31,8 @@ from ufast.cosim.idle_circulation import outer_ring
 from ufast.route.logistics_logger import get_logistics_logger
 from ufast.cosim.instance import UFastInstance
 from ufast.production.file_instance import check_load_factor
-from ufast.cosim.amhs import AMHSExecutor
+from ufast.cosim.amhs import (AMHSExecutor, add_deadlock_check_arg,
+                              check_deadlock_interval)
 from ufast.cosim.equipment_mapping import infer_layout_dir, load_machine_equipment
 from ufast.cosim.results import new_result_run_id
 from ufast.cosim.event_log import (EventLogPlugin, add_event_log_args, check_event_log_args,
@@ -112,12 +114,18 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               load_factor: float = 1.0,
               event_log: bool = False,
               event_log_window=None,
-              event_log_sections: bool = False):
+              event_log_sections: bool = False,
+              deadlock_check_interval_s: Optional[float] = None):
     """event_log writes <result>_events.csv (see ufast.cosim.event_log);
     event_log_window = (start, end) in days limits it to a part of the run and
-    event_log_sections adds every section entry."""
+    event_log_sections adds every section entry.
+    deadlock_check_interval_s (queue congestion model): seconds between two deadlock
+    checks while a vehicle waits; 0 = no check, None = AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S."""
     run_id = new_result_run_id()
     load_factor = check_load_factor(load_factor)
+    deadlock_check_interval_s = check_deadlock_interval(
+        AMHSExecutor.DEADLOCK_CHECK_INTERVAL_S if deadlock_check_interval_s is None
+        else deadlock_check_interval_s)
     if event_log_window is not None:
         start_day, end_day = check_window(event_log_window, days, 'days')
         event_log_window = (start_day * 86400.0, end_day * 86400.0)
@@ -205,7 +213,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
                         oht_footprint_mm=vehicle_spec.footprint_mm,
                         line_speed_mm_s=vehicle_spec.line_speed_mm_s,
                         curve_speed_mm_s=vehicle_spec.curve_speed_mm_s,
-                        circulation_ring=circulation_ring)
+                        circulation_ring=circulation_ring,
+                        deadlock_check_interval_s=deadlock_check_interval_s)
     amhs.measurement_start_time = warmup_policy.measurement_start_s
     if handling:
         amhs.set_handling_time(vehicle_spec.load_time_s,
@@ -219,6 +228,9 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         print(f"[U-FAST] congestion model: queue (blocking) — footprint "
               f"{amhs.oht_footprint_mm:.0f}mm, section capacity "
               f"min {min(caps)} / max {max(caps)} (α unused)")
+        print("[U-FAST] deadlock check: " + (
+            f"every {amhs.deadlock_check_interval_s:g} s while a vehicle waits"
+            if amhs.deadlock_check_interval_s else "off (a deadlock is not resolved)"))
     else:
         print(f"[U-FAST] congestion model: {congestion_model} (α={congestion_alpha})")
     print(f"[U-FAST] Idle positioning: {idle_positioning}" + (
@@ -311,6 +323,7 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         'load_factor': load_factor,
         'amhs_strategy': amhs_strategy,
         'congestion_model': congestion_model,
+        'deadlock_check_interval_s': deadlock_check_interval_s,
         'idle_positioning': idle_positioning,
         'routing_model': routing_model,
         'machine_selection': machine_selection,
@@ -431,6 +444,7 @@ def _build_arg_parser():
                         'reproduction), off (free-flow)')
     g.add_argument('--alpha', type=float, default=0.05,
                    help='congestion factor alpha')
+    add_deadlock_check_arg(g)
     g.add_argument('--idle', choices=('off', 'on', 'circulate'), default='circulate',
                    help='idle-vehicle positioning: circulate keeps idle OHTs driving '
                         'round the outermost rails of the layout, occupying the rail '
@@ -504,6 +518,7 @@ def _run_cli(a):
               custom_routing_cost_path=a.custom_routing_cost,
               custom_dispatcher_path=a.custom_dispatcher,
               load_factor=a.load_factor,
+              deadlock_check_interval_s=a.deadlock_check_interval,
               machine_selection=a.machine_selection,
               static_warmup_days=a.static_warmup_days,
               amhs_settling_days=a.amhs_settling_days,

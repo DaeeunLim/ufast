@@ -123,7 +123,7 @@ dataset/              SMT2020 production datasets (HVLM/LVHM/LVLM) + SMAT2022 ra
 docs/                 user documentation (CLI guide, output file specification, project structure)
 examples/             custom strategy plugin examples (templates for the five slots)
 strategies/           your own strategy files (.py/.pkl) — found by bare name
-scripts/              experiment batches, baseline benchmark, heatmap figures, engine check
+scripts/              experiment batches, baseline benchmark, heatmap figures, engine check, deadlock scenario
 tests/                pytest suite (incl. zero-day co-simulation smoke test)
 results/, logs/       run outputs (generated, git-ignored)
 src/ufast/            the Python package
