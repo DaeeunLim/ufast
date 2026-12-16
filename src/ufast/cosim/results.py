@@ -162,6 +162,32 @@ def _tail_stats(samples: List[float], prefix: str) -> Dict[str, float]:
     }
 
 
+def _window_production(instance, done: List) -> Dict[str, Any]:
+    """Production KPIs of the lots completed in the measurement window.
+
+    The window is that of the equipment KPIs: from the end of the warm-up
+    (static warm-up + AMHS settling) to the end of the run. A lot counts when it is
+    completed in the window, both ends included, whenever it was released. Without a
+    warm-up the window is the whole run and the numbers are those of
+    production.completed / by_category, less the lots the last step of the run completed
+    after its end time (the run stops at the first decision after the end time).
+    """
+    start_s = float(getattr(instance, 'measurement_start_time', 0.0) or 0.0)
+    end_s = max(start_s, min(float(instance.current_time),
+                             float(getattr(instance, 'run_to', instance.current_time))))
+    lots = [lot for lot in done if start_s <= lot.done_at <= end_s]
+    by_cat: Dict[str, List] = {'Regular': [], 'Hot': [], 'SuperHot': [], 'Other': []}
+    for lot in lots:
+        by_cat[categorize(lot.name)].append(lot)
+    return {
+        'start_days': round(start_s / 86400, 6),
+        'end_days': round(end_s / 86400, 6),
+        'length_days': round((end_s - start_s) / 86400, 6),
+        'completed': len(lots),
+        'by_category': {k: _aggregate(v) for k, v in by_cat.items() if v},
+    }
+
+
 def collect_results(instance, amhs, meta: Dict[str, Any]) -> Dict[str, Any]:
     """Collect the KPIs of a completed simulation into a dict."""
     if hasattr(amhs, '_update_busy_time'):
@@ -188,6 +214,7 @@ def collect_results(instance, amhs, meta: Dict[str, Any]) -> Dict[str, Any]:
         'preassigned_machine': getattr(instance, 'preassigned_machine', 0),
         'by_lot_type': {k: _aggregate(v) for k, v in sorted(by_lot.items())},
         'by_category': {k: _aggregate(v) for k, v in by_cat.items() if v},
+        'window': _window_production(instance, done),
     }
 
     amhs_kpi = _amhs_kpis(amhs, instance.current_time)

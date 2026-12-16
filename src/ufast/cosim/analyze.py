@@ -99,6 +99,30 @@ def _production_by_category(results: Dict[str, Any]):
               f"{_n(v['avg_waiting_s'], 10, 0)} | {_n(v['avg_transport_s'], 10, 0)}")
 
 
+def _production_window(results: Dict[str, Any]):
+    """The lots completed in the measurement window (shown when there is a warm-up)."""
+    window = results['production'].get('window') or {}
+    if not window or not window.get('start_days'):
+        return
+    print(); _hr()
+    print(f"Production KPI — measurement window (lots completed from day "
+          f"{window['start_days']:g} to day {window['end_days']:g}): "
+          f"{window['completed']:,} lots")
+    _hr()
+    by_cat = window.get('by_category') or {}
+    if not by_cat:
+        return
+    print(f"  {'Category':<10} | {'Through':>8} | {'CycleTime[d]':>14} | "
+          f"{'On-Time[%]':>11} | {'Wait[s]':>10} | {'Trans[s]':>10}")
+    for cat in ['Regular', 'Hot', 'SuperHot']:
+        v = by_cat.get(cat)
+        if not v:
+            continue
+        print(f"  {cat:<10} | {_n(v['throughput'], 8, 0)} | "
+              f"{_n(v['avg_cycle_days'], 14, 2)} | {_n(v['on_time_pct'], 11, 1)} | "
+              f"{_n(v['avg_waiting_s'], 10, 0)} | {_n(v['avg_transport_s'], 10, 0)}")
+
+
 def _production_by_lot(results: Dict[str, Any]):
     by_lot = results['production'].get('by_lot_type') or {}
     if not by_lot:
@@ -287,12 +311,27 @@ def analyze_one(json_path: str):
     else:
         _run_summary(results)
         _production_by_category(results)
+        _production_window(results)
         _production_by_lot(results)
         _amhs_summary(results)
         _table1_compare(results)
         _table3_compare(results)
         _wall_time_compare(results)
     print()
+
+
+def _is_run_result(path: str) -> bool:
+    """True for the result JSON of a co-simulation or a logistics-only run."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        meta = data['meta']
+        # (the files scripts/compare_baselines.py writes have a `simulator` entry)
+        return (isinstance(meta, dict) and meta.get('mode') != 'baseline'
+                and 'simulator' not in meta
+                and ('production' in data or 'transport' in data or 'amhs' in data))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def main():
@@ -303,10 +342,13 @@ def main():
         files = [f for f in glob.glob(
             os.path.join(results_dir, '**', '*.json'), recursive=True)
                  if not f.endswith('_trajectories.json')]
-        if not files:
+        # newest first; tables of ufast-aggregate, summaries and baseline references
+        # that scripts write under results/ are not results of a run
+        args = next(([f] for f in sorted(files, key=os.path.getmtime, reverse=True)
+                     if _is_run_result(f)), None)
+        if not args:
             print(f"no result files found: {results_dir}")
             sys.exit(1)
-        args = [max(files, key=os.path.getmtime)]
         print(f"(auto-loading the newest result: {args[0]})")
     for p in args:
         analyze_one(p)

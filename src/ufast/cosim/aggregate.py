@@ -84,8 +84,16 @@ def t975(df: float) -> float:
 
 
 # key KPIs shown in the console summary (only those present are printed)
+_WHOLE_RUN_METRICS = ("production.completed",
+                      "production.by_category.Regular.avg_cycle_days",
+                      "production.by_category.Regular.on_time_pct",
+                      "production.by_category.Hot.avg_cycle_days")
 _SUMMARY_METRICS = [
-    "production.total.throughput",
+    "production.window.completed",
+    "production.window.by_category.Regular.avg_cycle_days",
+    "production.window.by_category.Regular.on_time_pct",
+    "production.window.by_category.Hot.avg_cycle_days",
+    "production.completed",
     "production.by_category.Regular.avg_cycle_days",
     "production.by_category.Regular.on_time_pct",
     "production.by_category.Hot.avg_cycle_days",
@@ -322,8 +330,12 @@ def save_aggregates(groups: List[Dict[str, Any]], out_dir: str) -> List[str]:
 
 
 def print_summary(groups: List[Dict[str, Any]], metrics_filter: List[str]):
-    wanted = metrics_filter or _SUMMARY_METRICS
     for gi, g in enumerate(groups):
+        wanted = metrics_filter or [
+            m for m in _SUMMARY_METRICS
+            # the whole-run production rows only for results without a measurement window
+            # (written before version 1.1.0)
+            if not (m in _WHOLE_RUN_METRICS and "production.window.completed" in g["metrics"])]
         cfg = g["config"]
         # the parts the configuration has (a from-to run has no dataset, days or dispatcher)
         parts = [str(cfg.get("dataset_short") or cfg.get("dataset") or cfg.get("fromto_short")
