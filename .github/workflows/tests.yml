@@ -22,7 +22,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-          pip install pytest
+          pip install pytest matplotlib  # matplotlib: the tests of the figure scripts are skipped without it
       - name: Run tests
         run: python -m pytest tests -q
       - name: Zero-day co-simulation smoke run
