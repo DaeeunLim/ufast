@@ -7,6 +7,10 @@ U-FAST results against.
 Source: Sebastian Rank, Vincent Betker. "Comprehensive Simulation of Semiconductor
       Production: 'LogiFabSim' — Integrating Dynamic Transport Times in
       Production Planning." IFAC PapersOnLine 59-27 (2025) 208-213.
+
+The numbers below are the ones printed in the paper. After a fix of the transport-time
+lookup (commit 1d0c0c3 of 2026-07-28) the authors put corrected Tables 1 and 3 in the
+README of their repository (branch j3c); those are not used here.
 """
 
 # ── Paper Table 1 — validation experiment (SMT2020 HVLM 2 years, c=1 baseline) ──
