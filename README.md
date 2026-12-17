@@ -19,8 +19,8 @@ feeds back into production KPIs and vice versa.
   acceleration/deceleration kinematics.
 - **Two logistics fidelities** — the default is a *capacity-constrained
   queue* model (finite FIFO vehicle slots per section; entry blocks when the
-  downstream section is full, with wait-for-graph deadlock detection), which
-  also drives the GUI. A *delay-based* model (section occupancy inflates
+  downstream section is full, with wait-for-graph deadlock detection). A
+  *delay-based* model (section occupancy inflates
   traversal time, no capacity limit) is available via
   `--congestion section_local`, making congestion fidelity a one-flag
   ablation (`off` / `global_tip` / `section_local` / `queue`). Both models
@@ -112,7 +112,9 @@ assignment, blocking, delivery, processing start, breakdown and so on, in simula
 See `ufast-run --help` for all options (dispatch rules, production load, congestion models, idle
 repositioning, dynamic routing, custom strategy plugins),
 [docs/cli_guide.md](docs/cli_guide.md) for a full guide, and
-[docs/output_files.md](docs/output_files.md) for the result files and their fields. The GUI is started with
+[docs/output_files.md](docs/output_files.md) for the result files and their fields. To check a newly
+configured model before running experiments, follow
+[docs/verification_guide.md](docs/verification_guide.md). The GUI is started with
 `python -m ufast.main_ui`.
 
 ## Repository structure
@@ -120,7 +122,7 @@ repositioning, dynamic routing, custom strategy plugins),
 ```
 pyproject.toml        package definition (src-layout)
 dataset/              SMT2020 production datasets (HVLM/LVHM/LVLM) + SMAT2022 rail layout + vehicle spec
-docs/                 user documentation (CLI guide, output file specification, project structure)
+docs/                 user documentation (CLI guide, output files, verification guide, project structure)
 examples/             custom strategy plugin examples (templates for the five slots)
 strategies/           your own strategy files (.py/.pkl) — found by bare name
 scripts/              experiment batches, baseline benchmark, heatmap figures, engine check, deadlock scenario

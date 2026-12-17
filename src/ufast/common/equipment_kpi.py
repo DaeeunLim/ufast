@@ -25,7 +25,7 @@ def open_starvation(machine, process_end_s: float) -> None:
 
 
 def close_starvation(machine, next_lot_time_s: float, lots=None) -> None:
-    """Close starvation when the next lot becomes available for dispatch.
+    """Close the starvation interval of a machine when it starts its next lots.
 
     Definition: a starvation interval runs from the end of processing on a machine
     to the start of its next processing, and counts only if it is longer than 0 s.
@@ -34,15 +34,19 @@ def close_starvation(machine, next_lot_time_s: float, lots=None) -> None:
     inflate the count and pull the mean down). With --relocate-move on, an interval
     can still be 0 s: when the waiting lot already sits at the machine's own node
     no move is needed, whereas a lot at another node makes its move time part of
-    the interval (attributed to transport). Time in which lots were waiting but the
-    dispatch rules did not give one to this machine (min-run, batch size, another
-    machine took it) stays in the interval.
+    the interval (for a single lot, attributed to transport). Time in which lots
+    were waiting but the dispatch rules did not give one to this machine (min-run,
+    batch size, another machine took it) stays in the interval.
 
     Interval tuple: (start_s, end_s, transport_s).  transport_s is the overlap
     between the starvation interval and the transport window
-    (last_transit_start~end) of the lot that closed it — "starvation that would
-    not exist if transport were instantaneous" (transport-blocked).  The rest is
-    upstream (time when material was not even in transit).  0 if lots is not given.
+    (last_transit_start~end) of the lot that closed it (for a batch, the lot with
+    the latest free_since): the time the machine was idle while that lot was in
+    this transport (transport-blocked).  The rest is upstream.  The window holds
+    one transport: for a lot brought by a relocation move it is the move, and the
+    transport that first brought the lot to the tool group then counts as upstream.
+    0 if lots is not given.  Computed from this run's own states; see
+    docs/output_files.md §3.1.
     """
     start_s = getattr(machine, "starvation_open_since", None)
     if start_s is None:
@@ -125,9 +129,10 @@ def collect_equipment_kpis(instance) -> dict[str, Any]:
                     if clipped <= 0:
                         continue
                     starvation.append(clipped)
-                    # The transport-attributed part sits at the tail of the interval
-                    # (delivery time = close), so min() preserves it exactly even if the
-                    # start is clipped.
+                    # The transport part is capped at the length inside the window. When
+                    # the transport ends at the close of the interval the cap is exact; when
+                    # it ends earlier the capped value can hold transport time from before
+                    # the window.
                     raw_transport = interval[2] if len(interval) > 2 else 0.0
                     transport_blocked.append(min(raw_transport, clipped))
             open_since = getattr(machine, "starvation_open_since", None)

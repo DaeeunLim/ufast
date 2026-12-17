@@ -54,13 +54,110 @@ perspectives (production, equipment, logistics).
 | Top-level key | Contents |
 |---|---|
 | `meta` | • run mode (`mode`: `production` / `fromto`), `run_id`, (fromto) `engine`<br>• input paths: `dataset_dir`, `rail_file`, (fromto) `fromto_file` and their short names<br>• experiment conditions: `days` or `sim_duration_s`, `num_oht`, `seed`, `alpha`, (production) `load_factor`<br>• all policy slots: `dispatcher` (`custom-<file name>` when a rule file was given; the file is also named in `custom_strategies.dispatching`), `amhs_strategy` (`strategy` for fromto), `congestion_model`, `deadlock_check_interval_s` (seconds between two deadlock checks of the queue model; `0` = no check; written for every congestion model, used by `queue` only; results written before the option existed do not have it — the interval was 60 then — and `ufast-aggregate` / `ufast-compare` keep them apart from results that have it unless `ufast-compare --ignore deadlock_check_interval_s` is given), `idle_positioning`, `routing_model`, `machine_selection`<br>• warm-up: `static_warmup_days`, `amhs_settling_days`, `measurement_start_days`<br>• **`vehicle`**: full vehicle specification — `length_mm`, `headway_mm`, `footprint_mm`, `max_speed_mm_s`, `accel_mm_s2`, `decel_mm_s2`, `line_speed_mm_s`, `curve_speed_mm_s`, `source` (file/flag origin)<br>• `wall_time_s`, `sim_time_days` (or `sim_time_s`), `dispatch_steps` (or `events_processed`)<br>This block alone is enough to reproduce the same run. |
-| `production` (co-simulation) | • `completed`: number of completed lots **cumulative over the whole run** (the measurement window is in `window`, below), `active`: lots in progress<br>• transport counts: `transport_count` (actual AMHS transports), `static_transport_count` / `static_transport_time_s` (static warm-up transports), `skipped_transport` (families not mapped to the rail), `same_node_transport`, `reserved_transport`, `preassigned_machine`<br>• `by_lot_type`: per lot type (`Lot_3`, `HotLot_3` …) throughput, mean/median cycle time, on-time rate, waiting/processing/transport time<br>• `by_category`: the same aggregation per priority category (Regular / Hot / SuperHot)<br>• `window`: **the lots completed in the measurement window** — from the end of the warm-up (`meta.measurement_start_days` = static warm-up + AMHS settling) to the end of the run, the same window as the `equipment` block: `start_days`, `end_days`, `length_days`, `completed`, and `by_category` with the keys of the whole-run `by_category`. A lot counts when its completion (`done_at`) lies in the window, both ends included, whenever it was released (a lot that the last event of the run completes after the end time is in `completed` and in `_lots.csv`, but not in the window); a category without such a lot is left out. Without a warm-up the window is the whole run. `ufast-aggregate` and `ufast-compare` read these as `production.window.completed`, `production.window.by_category.Regular.avg_cycle_days`, … (results written before version 1.1.0 have no `window`) |
-| `equipment` (co-simulation) | • measurement window: `measurement_start_s` ~ `measurement_end_s`, tool count<br>• `busy_time_s`, `setup_time_s`, `utilization_pct`<br>• starvation decomposition (an interval runs from the end of processing to the start of the next processing on the same tool and counts only if longer than 0 s; it is 0 s, and not counted, when a lot was already waiting — also possible with `--relocate-move on` when that lot sits at the tool's own node): total time and count, **`transport_blocked_starvation_s` / `_pct`** (starvation that would not have occurred with instantaneous transport), `upstream_starvation_s` (attributed to upstream production), mean, p95, max<br>• breakdown/PM: `breakdown_time_s`, `pm_time_s`<br>• `by_family`: busy/starvation/breakdown breakdown per tool family |
-| `amhs` | • job counts: `total_requested_jobs`, `total_jobs` (completed)<br>• times: `avg_free_flow_s`, `avg_transport_s`, `avg_empty_travel_s`, `avg_loaded_travel_s`, `avg_delivery_s` (request→delivery), `avg_oht_wait_s` (waiting for assignment)<br>• quantiles: `delivery_{p50,p95,p99,max}_s`, `transport_{p50,p95,p99,max}_s`<br>• `avg_congestion_factor` (transport/free-flow), `avg_utilization` (fleet utilisation), `max_queue`, `max_node_inflight` (maximum simultaneous section occupancy)<br>• queue (blocking) model only: `blocked_events`, `blocked_time_s` (a wait counts in it when it ends: vehicles that still wait when the run ends, for example in a deadlock that is not resolved, are not in it, nor in the transport and delivery times), `deadlock_forced` (entries into a full section forced by a deadlock check); per-section `blocked_by_section`, `blocked_time_by_section` (blocking heatmap data; empty dict for the other models). These count transports only, including a circulating vehicle from the moment it is given a transport; the waits of circulating idle vehicles are in `cruise_blocked_events`, `cruise_blocked_time_s`<br>• `by_lot_class` (`ufast-run` only): the delivered transports by the class of the lot they carried — `Regular` (`Lot_*`), `Hot` (`HotLot_*`), `SuperHot` (`SuperHotLot_*`), `Other`, the lot names of the SMT2020 datasets and the same grouping as `production.by_category`; a class without transports is left out. Per class: `jobs`, `avg_transport_s`, `avg_oht_wait_s`, `avg_delivery_s`, `delivery_p95_s`, `blocked_time_s` (waiting for room in a section, summed over its transports), `avg_blocked_s` (per transport), `blocked_job_pct` (share of its transports that waited at least once). The `jobs` of the classes add up to `total_jobs`; their `blocked_time_s` add up to the total `blocked_time_s` less the waits of transports not delivered by the end of the run, of transports requested before the measurement start (runs with a warm-up) and of repositioning moves<br>• `reposition_count`, `cruise_legs` (idle-circulation legs started; a leg ends at the next corner of the outer ring, and the first leg of a vehicle and its leg after a delivery include the way onto the ring), `circulation_limit` (how many vehicles may circulate at once: half of the places on the ring with the queue model, the fleet size with the other congestion models; 0 when idle vehicles do not circulate), `oht_count`, `congestion_alpha` |
+| `production` (co-simulation) | • `completed`: number of completed lots **cumulative over the whole run** (the measurement window is in `window`, below), `active`: lots in progress<br>• transport counts: `transport_count` (actual AMHS transports), `static_transport_count` / `static_transport_time_s` (static warm-up transports), `skipped_transport` (families not mapped to the rail), `same_node_transport`, `relocate_transport_count` / `relocate_transport_time_s` (moves that bring a lot to another machine of its tool group, `--relocate-move on`; they are in `amhs.total_requested_jobs`, not in `transport_count`), `reserved_transport`, `preassigned_machine`<br>• `by_lot_type`: per lot type (`Lot_3`, `HotLot_3` …) throughput, mean/median cycle time, on-time rate, waiting/processing/transport time<br>• `by_category`: the same aggregation per priority category (Regular / Hot / SuperHot)<br>• `window`: **the lots completed in the measurement window** — from the end of the warm-up (`meta.measurement_start_days` = static warm-up + AMHS settling) to the end of the run, the same window as the `equipment` block: `start_days`, `end_days`, `length_days`, `completed`, and `by_category` with the keys of the whole-run `by_category`. A lot counts when its completion (`done_at`) lies in the window, both ends included, whenever it was released (a lot that the last event of the run completes after the end time is in `completed` and in `_lots.csv`, but not in the window); a category without such a lot is left out. Without a warm-up the window is the whole run. `ufast-aggregate` and `ufast-compare` read these as `production.window.completed`, `production.window.by_category.Regular.avg_cycle_days`, … (results written before version 1.1.0 have no `window`) |
+| `equipment` (co-simulation) | • measurement window: `measurement_start_s` ~ `measurement_end_s`, tool count<br>• `busy_time_s`, `setup_time_s`, `utilization_pct`<br>• starvation decomposition (an interval runs from the end of processing to the start of the next processing on the same tool and counts only if longer than 0 s; it is 0 s, and not counted, when a lot was already waiting — also possible with `--relocate-move on` when that lot sits at the tool's own node): total time and count, **`transport_blocked_starvation_s` / `_pct`** (the part of the starvation that falls into the transport of the lot that ended the wait), `upstream_starvation_s` (the rest), mean, p95, max; the definition is in §3.1<br>• breakdown/PM: `breakdown_time_s`, `pm_time_s`<br>• `by_family`: busy/starvation/breakdown breakdown per tool family |
+| `amhs` | • job counts: `total_requested_jobs`, `total_jobs` (completed), `oht_count`, `oht_busy_end` (vehicles on a transport when the run stops)<br>• times: `avg_free_flow_s`, `avg_transport_s`, `avg_empty_travel_s`, `avg_loaded_travel_s`, `avg_delivery_s` (request→delivery), `avg_oht_wait_s` (waiting for assignment)<br>• quantiles: `delivery_{p50,p95,p99,max}_s`, `transport_{p50,p95,p99,max}_s`<br>• `avg_congestion_factor` (transport/free-flow), `avg_utilization` (fleet utilisation), `max_queue`, `max_node_inflight` (maximum simultaneous section occupancy)<br>• queue (blocking) model only: `blocked_events`, `blocked_time_s` (a wait counts in it when it ends: vehicles that still wait when the run ends, for example in a deadlock that is not resolved, are not in it, nor in the transport and delivery times), `deadlock_forced` (entries into a full section forced by a deadlock check); per-section `blocked_by_section`, `blocked_time_by_section` (blocking heatmap data; empty dict for the other models). These count transports only, including a circulating vehicle from the moment it is given a transport; the waits of circulating idle vehicles are in `cruise_blocked_events`, `cruise_blocked_time_s`<br>• `by_lot_class` (`ufast-run` only): the delivered transports by the class of the lot they carried — `Regular` (`Lot_*`), `Hot` (`HotLot_*`), `SuperHot` (`SuperHotLot_*`), `Other`, the lot names of the SMT2020 datasets and the same grouping as `production.by_category`; a class without transports is left out. Per class: `jobs`, `avg_transport_s`, `avg_oht_wait_s`, `avg_delivery_s`, `delivery_p95_s`, `blocked_time_s` (waiting for room in a section, summed over its transports), `avg_blocked_s` (per transport), `blocked_job_pct` (share of its transports that waited at least once). The `jobs` of the classes add up to `total_jobs`; their `blocked_time_s` add up to the total `blocked_time_s` less the waits of transports not delivered by the end of the run, of transports requested before the measurement start (runs with a warm-up) and of repositioning moves<br>• `reposition_count`, `cruise_legs` (idle-circulation legs started; a leg ends at the next corner of the outer ring, and the first leg of a vehicle and its leg after a delivery include the way onto the ring), `circulation_limit` (how many vehicles may circulate at once: half of the places on the ring with the queue model, the fleet size with the other congestion models; 0 when idle vehicles do not circulate), `oht_count`, `congestion_alpha` |
 | `transport` (logistics-only) | `lots_generated` (number of requests), `lots_completed`, `completion_rate`, `oht_count`, `oht_final_status`. Replaces `production`/`equipment`; the `amhs` block is the same as in co-simulation. |
 
 `ufast-analyze [json]` reads this JSON and prints a console report (with no argument it uses the
 most recent JSON under `results/`).
+
+### 3.1 Tool starvation and its transport part
+
+The starvation numbers of the `equipment` block are computed from the states recorded during
+the run itself. No second run with instantaneous transport is made or needed.
+
+**Interval.** A starvation interval of a machine opens at the time *s* at which the machine
+becomes free for its next lots (the end of its processing; for a tool that takes the next lots
+while the previous ones are still inside, that is before those lots are done) and closes at the
+time *e* at which it starts its next lots. A machine opens no interval before its first lot. An
+interval counts only if *e* > *s*. Whether a lot that is already waiting when the machine
+becomes free, and that the dispatching rules give to it, makes an interval depends on
+`--relocate-move`:
+
+- `on` (the default): a waiting lot at the machine's own node starts at once, and there is no
+  interval. A lot that waits at the node of another machine of the tool group is taken by the
+  machine and brought over first; processing starts when the last lot taken has arrived, so the
+  move (the wait for a vehicle included) is an interval.
+- `off`, and during a static warm-up: a waiting lot starts at once wherever in the tool group
+  it is, and there is no interval.
+
+A waiting lot that the rules hold back (minimum run, batch not full) does not start, and the
+interval goes on; see below.
+
+**Transport part.** Of the lots the machine starts at *e*, one is used: the lot with the latest
+ready time. The ready time of a lot is the time it was first delivered for this step (before a
+relocation move, if there was one) or, without such a transport, the time it finished its
+previous step (or was released); for a lot brought by a relocation move, the length of the move
+is added to it. Let [*a*, *b*] be the last transport of
+that lot for this step:
+
+| Last transport of the lot | *a* | *b* |
+|---|---|---|
+| a transport by a vehicle | the request (the wait for a vehicle is included) | the delivery |
+| a relocation move | the moment the machine took the lot (= request of the move) | the arrival at the machine |
+| a transport of the static warm-up | the end of the previous step | that time plus the sampled transport time |
+| none (the lot was at the node already, or the tool group is not on the rail) | | τ = 0 |
+
+The transport part of the interval is the overlap of the two,
+
+    τ = max(0, min(e, b) − max(s, a)),
+
+and the upstream part is the rest, (*e* − *s*) − τ.
+
+**What the two parts mean, and what they do not.** τ is time in which the machine stood idle
+while the lot that ended its wait was in transport to it, the wait for a vehicle included: with
+a shorter transport of that lot the machine could have started earlier by up to τ. The upstream
+part is the remaining idle time: the lot was still at an earlier step, or lots were waiting but
+the dispatching rules gave none of them to this machine (minimum run, batch size, another
+machine took the lot). The split looks at one lot per interval and at one transport
+of that lot; it does not say how the whole fab would have run with another transport system.
+Four things follow from the definition:
+
+- With `--relocate-move on`, an interval that consists of a relocation move alone is transport
+  part in full, although a lot was waiting in the tool group when the machine became free. In a
+  one-day run of the bundled model (HVLM, SMAT2022, 100 vehicles, no warm-up) these are 58% of
+  the intervals, 11% of the starvation time and 59% of the transport part. The same run with
+  `--relocate-move off` has 9,501 intervals instead of 20,618 and a transport share of 9.0%
+  instead of 19.3%.
+- For a lot brought by a relocation move, [*a*, *b*] is the move alone. The transport that
+  first brought the lot to the tool group is not counted; where it overlaps the interval, that
+  time is in the upstream part (in the run above 0.63 million s, 5% of the upstream part). In
+  this respect the transport part is a lower bound.
+- A batch that waits for its last lot while that lot is being brought counts as transport part.
+  In a batch with relocation moves the lot with the latest ready time need not be the one that
+  arrives last, so part of the move can fall into the upstream part (77 of the 20,618 intervals
+  of the run above).
+- A breakdown or maintenance of the machine that falls into an interval does not shorten it.
+
+**Sums.** An interval is counted when its end *e* lies in the measurement window; of an interval
+that began before the window only the part inside the window is counted, and its τ is cut to
+that length if it is longer. Then
+
+| Field | Value |
+|---|---|
+| `starvation_count`, `total_starvation_s` | number of intervals and the sum of their lengths |
+| `transport_blocked_starvation_s` | the sum of τ |
+| `upstream_starvation_s` | `total_starvation_s` − `transport_blocked_starvation_s` |
+| `transport_blocked_starvation_pct` | 100 × `transport_blocked_starvation_s` / `total_starvation_s` |
+| `transport_blocked_starvation_count` | number of intervals with τ > 0 |
+| `avg_starvation_s`, `p95_starvation_s`, `max_starvation_s` | mean, 95th percentile and maximum of the interval lengths |
+| `censored_starvation_count`, `censored_starvation_s` | intervals still open when the run stops and their length inside the measurement window; they are not in the sums above, because the lot that will end them is not known. (The run handles the events of a few more seconds after the end time; an interval that a relocation move closes there is in neither group) |
+
+`by_family` gives the same fields per tool family.
+
+**From the event log.** The numbers can be recomputed from a log of the whole run
+(`--event-log`). *s* is a `machine_free` row of the machine, other than the one at time 0 (the
+initial state, which opens no interval); *e* is the time of the machine's next `process_start`
+rows, one per lot started. For each of these lots take its rows from its last `release` or
+`next_step` row on. Its ready time is the time of its `deliver` (or `static_deliver`) row, or
+of the `release` / `next_step` row if it has none; if the lot has a `machine_hold` row, use the
+rows before the `machine_hold` row for this, and add the time from the `machine_hold` row to
+the `deliver` row after it. [*a*, *b*] of the lot with the latest ready time (the first such
+lot, if several are equal) is its last `request` and `deliver` pair among these rows; for a
+static warm-up transport, which has no `request` row, it is the `next_step` and
+`static_deliver` rows. For the run above this gives the 20,618
+intervals and their sums as in the JSON, up to the three decimals of the log.
 
 ## 4. Raw data CSVs
 
@@ -134,8 +231,10 @@ What to expect when reading it:
   warm-up, the lot is put at that machine without a transport; `to_node` of `process_start` says
   where. A released lot is put at the tool of its first step. A tool group that is not on the
   rail (the delay stations of the dataset) has no node: no transport is made to it, `to_node` of
-  its `process_start` and `from_node` of the `next_step` after it are empty, and the lot is put
-  at the tool chosen for its next step without a transport. A lot's `process_start` never lies
+  its `process_start` is empty, and the lot stays where it was; after the step it is carried
+  from there to the tool chosen for its next step. Only a lot that has not been at a tool on the
+  rail yet has an empty `from_node` in the `next_step` row after it and is put at that tool
+  without a transport. A lot's `process_start` never lies
   between a `request` and the `deliver` of that lot: the production layer waits for the delivery.
 - **Waits.** A `block` followed by a `resume` at the same time with `seconds` 0 is a vehicle that
   reached a full section at the very moment the vehicle ahead left it; such waits are counted in
