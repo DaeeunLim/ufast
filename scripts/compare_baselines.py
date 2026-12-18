@@ -36,8 +36,9 @@ UFAST_RESULTS_ROOT = ROOT / "results"
 # Baseline simulators are NOT part of this repository: they run as subprocesses
 # inside their own checkouts. Point these at your clones (env vars override).
 #   PySCFabSim : https://github.com/prosysscience/PySCFabSim-release  (MIT)
-#   LogiFabSim : Rank & Betker (2025) — obtain from the authors; keep as a
-#                sibling checkout named external/j3c-fork or set UFAST_LOGI_DIR.
+#   LogiFabSim : Rank & Betker (2025) — from the repository named in the paper,
+#                https://tlscm.mw.tu-dresden.de/scm/repo/git/LogiFabSim/code/sources/j3c ;
+#                keep as a sibling checkout named external/j3c-fork or set UFAST_LOGI_DIR.
 PYSC_DIR = Path(os.environ.get("UFAST_PYSC_DIR", ROOT / "external" / "PySCFabSim-release"))
 LOGI_DIR = Path(os.environ.get("UFAST_LOGI_DIR", ROOT / "external" / "j3c-fork"))
 

@@ -118,7 +118,9 @@ checkouts, with the packages they need installed for the interpreter that runs t
 
 - **PySCFabSim** — `git clone https://github.com/prosysscience/PySCFabSim-release external/PySCFabSim-release`
   (or set `UFAST_PYSC_DIR`).
-- **LogiFabSim** — obtain from the authors (Rank & Betker, 2025) and place it at `external/j3c-fork`
+- **LogiFabSim** — take it from the repository named in its paper (Rank & Betker, 2025),
+  <https://tlscm.mw.tu-dresden.de/scm/repo/git/LogiFabSim/code/sources/j3c>,
+  and place it at `external/j3c-fork`
   (or set `UFAST_LOGI_DIR`).
 
 The `external/` folder is git-ignored.
