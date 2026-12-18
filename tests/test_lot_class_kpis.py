@@ -174,11 +174,16 @@ def test_the_classes_add_up_to_the_totals(run, request):
         assert kpi['total_jobs'] < len(amhs.trip_log)
     else:
         assert {'Regular', 'Hot'} <= set(classes)
-    weighted = sum(c['jobs'] * c['avg_transport_s'] for c in classes.values()) / kpi['total_jobs']
-    assert weighted == pytest.approx(kpi['avg_transport_s'], abs=0.02)
-    weighted = sum(c['jobs'] * c['avg_delivery_s'] for c in classes.values()) / kpi['total_jobs']
-    assert weighted == pytest.approx(kpi['avg_delivery_s'], abs=0.02)
+    # a class whose transports of the window were all still under way has no times
+    served = [c for c in classes.values() if c['jobs']]
     for c in classes.values():
+        if not c['jobs']:
+            assert c['requested_jobs'] > 0 and c['avg_transport_s'] is None
+    weighted = sum(c['jobs'] * c['avg_transport_s'] for c in served) / kpi['total_jobs']
+    assert weighted == pytest.approx(kpi['avg_transport_s'], abs=0.02)
+    weighted = sum(c['jobs'] * c['avg_delivery_s'] for c in served) / kpi['total_jobs']
+    assert weighted == pytest.approx(kpi['avg_delivery_s'], abs=0.02)
+    for c in served:
         assert c['avg_delivery_s'] == pytest.approx(c['avg_transport_s'] + c['avg_oht_wait_s'], abs=0.02)
         assert 0.0 <= c['blocked_job_pct'] <= 100.0
         assert c['avg_blocked_s'] == pytest.approx(c['blocked_time_s'] / c['jobs'], abs=0.01)
@@ -200,6 +205,9 @@ def test_every_wait_of_a_transport_is_booked_on_exactly_one_job(run):
                 and job.dur > 0 and categorize(job.lot.name) == name]
         assert kpis['jobs'] == len(mine)
         assert kpis['blocked_time_s'] == pytest.approx(sum(job.blocked_s for job in mine), abs=0.01)
+        if not mine:                          # requested in the window, none delivered yet
+            assert kpis['blocked_job_pct'] is None and kpis['delivery_p95_s'] is None
+            continue
         assert kpis['blocked_job_pct'] == pytest.approx(
             100.0 * sum(job.blocked_s > 0 for job in mine) / len(mine), abs=0.01)
         delivery = sorted(job.wait + job.dur for job in mine)

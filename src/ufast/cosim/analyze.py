@@ -143,6 +143,10 @@ def _amhs_summary(results: Dict[str, Any]):
     a = results['amhs']
     print(); _hr(); print("AMHS (U-FAST specific)"); _hr()
     print(f"  transport jobs       : {a['total_jobs']:,}")
+    if a.get('measured_requested_jobs'):
+        print(f"  requested / delivered: {a['measured_requested_jobs']:,} requested, "
+              f"{100 * a['completion_rate']:.2f}% delivered; at the end "
+              f"{a['undelivered_end']:,} not delivered ({a['pending_end']:,} waiting for a vehicle)")
     print(f"  avg free-flow        : {a['avg_free_flow_s']:.1f} s")
     print(f"  avg transport time   : {a['avg_transport_s']:.1f} s   (with congestion)")
     print(f"  avg empty / loaded   : {a.get('avg_empty_travel_s', 0):.1f} / "

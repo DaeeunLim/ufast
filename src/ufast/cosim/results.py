@@ -218,7 +218,8 @@ def collect_results(instance, amhs, meta: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     amhs_kpi = _amhs_kpis(amhs, instance.current_time)
-    amhs_kpi['by_lot_class'] = _lot_class_kpis(getattr(amhs, 'lot_stats', {}))
+    amhs_kpi['by_lot_class'] = _lot_class_kpis(getattr(amhs, 'lot_stats', {}),
+                                               getattr(amhs, 'lot_requested', {}))
     return {
         'meta': meta,
         'production': production,
@@ -227,37 +228,64 @@ def collect_results(instance, amhs, meta: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _lot_class_kpis(lot_stats: Dict[str, Dict]) -> Dict[str, Dict[str, Any]]:
-    """Transport KPIs of the delivered transports per lot class (Regular / Hot / SuperHot)."""
+def _completion_rate(delivered: int, requested: int) -> Optional[float]:
+    """Share of the transports requested in the measurement window that were delivered
+    by the end of the run; None when none was requested."""
+    return round(delivered / requested, 6) if requested else None
+
+
+def _lot_class_kpis(lot_stats: Dict[str, Dict],
+                    lot_requested: Optional[Dict[str, int]] = None) -> Dict[str, Dict[str, Any]]:
+    """Transport KPIs per lot class (Regular / Hot / SuperHot): the transports requested
+    in the measurement window, and the times of those delivered."""
     out = {}
     for cls in ('Regular', 'Hot', 'SuperHot', 'Other'):
         parts = [s for name, s in lot_stats.items() if categorize(name) == cls]
         jobs = sum(s['jobs'] for s in parts)
-        if not jobs:
+        requested = sum(n for name, n in (lot_requested or {}).items()
+                        if categorize(name) == cls)
+        if not jobs and not requested:
             continue
         transport = sum(s['transport'] for s in parts)
         wait = sum(s['wait'] for s in parts)
         blocked = sum(s['blocked'] for s in parts)
         delivery = sorted(d for s in parts for d in s['delivery'])
+
+        def per_job(total, digits=2):
+            # None for a class with requests and no delivery: there is no time to report,
+            # and a 0 would be averaged as a value over the runs
+            return round(total / jobs, digits) if jobs else None
+
         out[cls] = {
             'jobs': jobs,
-            'avg_transport_s': round(transport / jobs, 2),
-            'avg_oht_wait_s': round(wait / jobs, 2),
-            'avg_delivery_s': round((wait + transport) / jobs, 2),
-            'delivery_p95_s': round(_percentile(delivery, 95), 2),
+            'avg_transport_s': per_job(transport),
+            'avg_oht_wait_s': per_job(wait),
+            'avg_delivery_s': per_job(wait + transport),
+            'delivery_p95_s': round(_percentile(delivery, 95), 2) if jobs else None,
             'blocked_time_s': round(blocked, 2),
-            'avg_blocked_s': round(blocked / jobs, 3),
-            'blocked_job_pct': round(100.0 * sum(s['blocked_jobs'] for s in parts) / jobs, 2),
+            'avg_blocked_s': per_job(blocked, 3),
+            'blocked_job_pct': per_job(100.0 * sum(s['blocked_jobs'] for s in parts)),
         }
+        if lot_requested is not None:
+            out[cls]['requested_jobs'] = requested
+            out[cls]['completion_rate'] = _completion_rate(jobs, requested)
     return out
 
 
 def _amhs_kpis(amhs, current_time: float) -> Dict[str, Any]:
     """AMHSExecutor cumulative statistics → KPI dict (shared by production / fromto)."""
+    requested = getattr(amhs, 'measured_requested_jobs', amhs.total_jobs)
     amhs_kpi = {
         'measurement_start_s': getattr(amhs, 'measurement_start_time', 0.0),
         'total_requested_jobs': getattr(amhs, 'total_requested_jobs', amhs.total_jobs),
         'total_jobs': amhs.total_jobs,
+        # of the transports requested in the measurement window (total_jobs is those
+        # of them delivered): how many, the share delivered, and what was left at the end
+        'measured_requested_jobs': requested,
+        'completion_rate': _completion_rate(amhs.total_jobs, requested),
+        'undelivered_end': requested - amhs.total_jobs,
+        'pending_end': sum(1 for j in getattr(amhs, 'pending', ())
+                           if j.count_for_stats and j.lot is not None),
         'avg_free_flow_s': (round(amhs.total_free_flow / amhs.total_jobs, 2)
                             if amhs.total_jobs else 0.0),
         'avg_transport_s': (round(amhs.total_transport_time / amhs.total_jobs, 2)

@@ -261,6 +261,7 @@ class AMHSExecutor:
     DISPATCH_STRATEGIES = ('fifo', 'nearest', 'same_section', 'congestion')
 
     total_cruise_legs = 0
+    measured_requested_jobs = 0
     # the event log of the run (ufast.cosim.event_log.EventLog), or None
     event_log = None
 
@@ -451,6 +452,8 @@ class AMHSExecutor:
         # delivered transports per lot name (measurement window): counts, time sums and
         # delivery-time samples; the results group them into lot classes
         self.lot_stats: Dict[str, Dict] = {}
+        # transports requested per lot name (measurement window), delivered or not
+        self.lot_requested: Dict[str, int] = {}
 
         self._oht_by_name: Dict[str, OHT] = {o.name: o for o in self.ohts}
         self.idle: List[OHT] = list(self.ohts)
@@ -470,6 +473,7 @@ class AMHSExecutor:
         # statistics
         self.measurement_start_time = 0.0
         self.total_requested_jobs = 0
+        self.measured_requested_jobs = 0      # those requested in the measurement window
         self.total_jobs = 0
         self.total_transport_time = 0.0
         self.total_free_flow = 0.0
@@ -735,6 +739,12 @@ class AMHSExecutor:
         job = TransportJob(lot, from_node, to_node, request_time, on_deliver)
         self.total_requested_jobs += 1
         job.count_for_stats = request_time >= self.measurement_start_time
+        if job.count_for_stats and lot is not None:
+            # total_jobs counts these once they are delivered
+            self.measured_requested_jobs += 1
+            name = getattr(lot, 'name', None)
+            if isinstance(name, str):
+                self.lot_requested[name] = self.lot_requested.get(name, 0) + 1
         if self.event_log is not None:
             self._log(request_time, 'request', None, job)
         if self.idle:
