@@ -1,7 +1,6 @@
 """
 route package - node-level route search and network management
 
-A Python port of the Java RouteManager.
 Handles node-level routing on the semiconductor fab AMHS (OHT) rail network.
 """
 

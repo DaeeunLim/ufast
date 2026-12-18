@@ -181,7 +181,7 @@ class DXFParser:
                     self._process_entity_data(block_entity, new_transform)
 
     def _process_arc(self, data: Dict[str, Any], layer: CLayer, transform=None):
-        """Convert an ARC entity to CQuadCurve or CLine (pattern from the Java original)"""
+        """Convert an ARC entity to CQuadCurve or CLine"""
         cx = data.get('x1', 0)
         cy = data.get('y1', 0)
         radius = data.get('radius', 0)

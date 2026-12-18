@@ -3,8 +3,6 @@ vehicle_tracker.py - node-level vehicle tracking and deadlock detection
 
 Manages the node occupancy state of OHTs in the simulation and
 detects deadlocks using a wait-for graph.
-
-A simulation-oriented redesign of the Java RouteManager's real-time vehicle management.
 """
 
 from __future__ import annotations

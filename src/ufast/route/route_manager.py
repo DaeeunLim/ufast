@@ -2,7 +2,6 @@
 route_manager.py - unified API
 
 High-level interface combining Network, PathFinder, and VehicleTracker.
-Provides the combined usage pattern of the Java RouteManager + Rail.cLARouteManger.
 
 The simulator's EventHandler searches routes through this class.
 """
@@ -21,7 +20,6 @@ class RouteManager:
     """
     Route manager for the AMHS rail network.
 
-    Combines the Java RouteManager + Rail.cLARouteManger patterns.
     Usage pattern in the simulator:
 
         # Initialization
@@ -77,7 +75,6 @@ class RouteManager:
     def load_from_rail(self, filepath: str) -> Network:
         """
         Load the network from a .rail file.
-        Java: Rail.openRailFile() + Rail.initRouteManger()
         """
         parser = RailParser()
         self.network = parser.parse(filepath)
@@ -104,7 +101,6 @@ class RouteManager:
     ):
         """
         Initialize the network (compute travel times).
-        Java: Rail.initRouteManger()
         """
         self.pathfinder.initialize(
             line_speed=line_speed,
@@ -270,7 +266,6 @@ class RouteManager:
     ) -> Dict[str, Tuple[float, float]]:
         """
         Build and cache the equipment-to-equipment cost table.
-        Java: Rail.makeFromToCostTable()
         """
         self._eq_cost_table = self.pathfinder.build_eq_cost_table(eq_names)
         return self._eq_cost_table

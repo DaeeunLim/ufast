@@ -30,7 +30,7 @@ class CLine(Figure):
 
 @dataclass
 class CCircle(Figure):
-    # Java code uses bounding box (left, top, width, height) for rendering
+    # Bounding box (left, top, width, height) used for rendering
     left: float = 0.0
     top: float = 0.0
     width: float = 0.0
@@ -83,6 +83,6 @@ class CLayer:
 @dataclass
 class FigureBlock:
     name: str = ""
-    # Simplified: In Java, it had a FigureSet. Here we can just store lists of figures if needed.
+    # Simplified: figures can be stored as plain lists if needed.
     # For now, we'll assume the converter handles the explosion of blocks into shapes.
     figures: List[Figure] = field(default_factory=list)

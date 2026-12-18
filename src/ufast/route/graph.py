@@ -1,7 +1,6 @@
 """
 graph.py - network data structures
 
-Ports CNode and CSection from the Java RouteManager.
 Represents a rail network made of nodes, links, and sections.
 """
 
@@ -15,8 +14,8 @@ from typing import Dict, List, Optional, Tuple
 class Node:
     """
     A node of the rail network.
-    Ports only the fields of Java CNode that the simulation needs.
-    Real-time vehicle management fields (m_vtDriveVehicleList etc.) are omitted.
+    Holds only the fields that the simulation needs;
+    real-time vehicle management fields are omitted.
     """
     name: str
     x: float
@@ -32,11 +31,10 @@ class Node:
     section_list: List[str] = field(default_factory=list)
 
     # Travel time per neighbouring node {neighbor_name: move_in_time}
-    # Java: m_htMoveInNodeTable
     move_in_times: Dict[str, float] = field(default_factory=dict)
 
     # Travel direction per neighbouring node {neighbor_name: direction}
-    # Java: m_htMoveInDirectionTable (True=forward, False=backward)
+    # True=forward, False=backward
     move_in_directions: Dict[str, bool] = field(default_factory=dict)
 
     # Scratch fields for Dijkstra search
@@ -45,7 +43,7 @@ class Node:
     prev_node: Optional[str] = None  # name of the previous node
     visited: bool = False
 
-    # Curve end-point flags (Java: m_bForwardCurveEnd, m_bBackwardCurveEnd)
+    # Curve end-point flags
     forward_curve_end: bool = False
     backward_curve_end: bool = False
 
@@ -59,7 +57,6 @@ class Node:
     def set_move_in_time(self, time: float, neighbor_name: str, forward: bool):
         """
         Set the travel time to a neighbouring node.
-        Java: CNode.SetMoveInTime(dblMoveInTime, Node, bForward)
         """
         self.move_in_times[neighbor_name] = time
         self.move_in_directions[neighbor_name] = forward
@@ -84,7 +81,6 @@ class Node:
         """
         Update the arrival time during Dijkstra.
         If a shorter path is found, update and return True.
-        Java: CNode.SetArrivedTime
         """
         if time < self.arrived_time:
             self.arrived_time = time
@@ -100,7 +96,6 @@ class Node:
     ) -> bool:
         """
         Update the arrival time/distance for CostSearch.
-        Java: CNode.SetCostArrivedTime
         """
         if time < self.arrived_time:
             self.arrived_time = time
@@ -114,7 +109,7 @@ class Node:
 class Link:
     """
     A link connecting two nodes (a rail segment).
-    The node pair managed as a Section by Java's AddLink.
+    Network.add_link places the node pair in a section.
     """
     from_node: str
     to_node: str
@@ -127,7 +122,6 @@ class Link:
 class NetworkSection:
     """
     A section of the rail network (an ordered set of nodes).
-    Ports Java CSection.
 
     Note: named NetworkSection to distinguish it from
     core.components.Section (the simulation section).
@@ -138,18 +132,18 @@ class NetworkSection:
         self.section_type = section_type  # LINE or CURVE
         self.two_way = two_way
         self.node_list: List[str] = []  # ordered list of node names
-        self.node_index: Dict[str, int] = {}  # node name → index (Java: m_htNodeTable)
+        self.node_index: Dict[str, int] = {}  # node name → index
 
     def add_node(self, node_name: str):
         """Add a node to the section"""
         self.node_list.append(node_name)
 
     def make_hash_table(self):
-        """Build the node index table (Java: MakeHashTable)"""
+        """Build the node index table"""
         self.node_index = {name: i for i, name in enumerate(self.node_list)}
 
     def find_node(self, node_name: str) -> int:
-        """Return the node index, or -1 if absent (Java: FindNode)"""
+        """Return the node index, or -1 if absent"""
         return self.node_index.get(node_name, -1)
 
     @property
@@ -203,7 +197,6 @@ class Network:
     ) -> Node:
         """
         Add a node to the network.
-        Java: RouteManager.AddNode()
         If it already exists, return the existing node.
         """
         if name in self.nodes:
@@ -233,7 +226,6 @@ class Network:
     ) -> Optional[Link]:
         """
         Add a link connecting two nodes.
-        Java: RouteManager.AddLink()
 
         Creates the section if it does not exist and adds the nodes to it.
         """
@@ -259,7 +251,7 @@ class Network:
         if second_node_name not in section.node_list:
             section.add_node(second_node_name)
 
-        # Curve end-point flags (Java: curve handling in CSection.AddNode)
+        # Curve end-point flags
         if section_type == "CURVE":
             if section.node_count == 2:  # the first node added
                 first_node.backward_curve_end = True

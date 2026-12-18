@@ -4,8 +4,6 @@ rail_parser.py - .rail → Network converter
 File parsing is handled by common/rail_format.py (the shared parser);
 this module converts its result (RailData) into the Network object used
 for route search (node/link/section graph).
-
-Ports the graph-construction logic of Java Rail.java.
 """
 
 from __future__ import annotations
@@ -76,7 +74,6 @@ class RailParser:
         self.rail_geometries = []
 
         # NODE → Network node
-        # Java: saveNodeData → AddNode(name, x, y, true, "A", "B", "C", false, 1)
         for n in data.nodes:
             self.network.add_node(
                 name=n.name, x=n.x, y=n.y,
@@ -85,7 +82,6 @@ class RailParser:
             )
 
         # LINK → Network link (+ optional traffic penalty)
-        # Java: saveLinkData → AddLink(name, type, false, firstNode, secondNode)
         for l in data.links:
             self.network.add_link(
                 section_name=l.name,

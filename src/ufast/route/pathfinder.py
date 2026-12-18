@@ -1,8 +1,8 @@
 """
 pathfinder.py - Dijkstra route search
 
-Ports PathSearch and CostSearch from the Java RouteManager.
-Uses a heapq-based priority queue for O(log n) insertion (an improvement over Java's O(n)).
+Path search (one destination) and cost search (several destinations).
+Uses a heapq-based priority queue for O(log n) insertion.
 """
 
 from __future__ import annotations
@@ -16,8 +16,7 @@ class PathFinder:
     """
     Dijkstra-based route finder.
 
-    Ports PathSearch/CostSearch from the Java RouteManager,
-    with heapq for better performance.
+    Path search and cost search with a heapq priority queue.
 
     Detour limiting (A+B approach):
       A) max_detour_ratio: if the dynamic route exceeds this ratio relative to the
@@ -40,7 +39,7 @@ class PathFinder:
 
     def __init__(self, network: Network):
         self.network = network
-        self.line_speed: float = 2.6667   # m/s (Java default)
+        self.line_speed: float = 2.6667   # m/s (default)
         self.curve_speed: float = 0.8     # m/s
         self.vehicle_length: float = 1.0
         self.vehicle_width: float = 1.0
@@ -89,7 +88,6 @@ class PathFinder:
     ):
         """
         Initialize the network: compute travel times between nodes.
-        Java: RouteManager.Initialize()
 
         For each adjacent node pair in every section, move_in_time = distance / speed.
         LINE sections use line_speed, CURVE sections use curve_speed.
@@ -267,7 +265,7 @@ class PathFinder:
         return path, cost
 
     def _reset_search(self):
-        """Reset the Dijkstra state of every node. Java: ResetRouteSearch()"""
+        """Reset the Dijkstra state of every node."""
         for node in self.network.nodes.values():
             node.reset_search(self.MAX_COST)
 
@@ -345,7 +343,6 @@ class PathFinder:
     ) -> Tuple[List[str], float]:
         """
         Core Dijkstra algorithm.
-        Java: RouteManager.PathSearch()
 
         Searches with costs that include the bounded penalty (_effective_penalty).
         """
@@ -431,7 +428,7 @@ class PathFinder:
     ):
         """
         Explore neighbouring nodes in one direction within a section.
-        Ports the inner for loop of Java PathSearch.
+        Inner loop of the path search.
         """
         d_time = search_node.arrived_time
 
@@ -458,7 +455,7 @@ class PathFinder:
             if next_node is None:
                 break
 
-            # Prevent returning to the origin node (Java: if(Node == FromNode) break)
+            # Prevent returning to the origin node
             if next_name == from_node_name:
                 break
 
@@ -505,7 +502,6 @@ class PathFinder:
     ) -> Dict[str, Tuple[float, float, List[str]]]:
         """
         1:N Dijkstra - compute the costs from one origin node to several destination nodes.
-        Java: RouteManager.CostSearch()
 
         Args:
             from_node_name: origin node name
@@ -659,7 +655,6 @@ class PathFinder:
     ) -> Dict[str, Tuple[float, float]]:
         """
         Build the equipment-to-equipment cost table.
-        Java: Rail.makeFromToCostTable()
 
         Args:
             eq_names: list of equipment names. None means every mapped equipment.

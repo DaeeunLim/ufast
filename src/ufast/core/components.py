@@ -103,7 +103,7 @@ class EQ:
         self.name = name
         self.section_id: int = -1
         self.port_buffer: List[Optional[str]] = [None]  # Port capacity 1
-        self.internal_buffer: List[str] = []  # Infinite capacity in Java code
+        self.internal_buffer: List[str] = []  # Unlimited capacity
         self.tr_command: List[str] = []  # TR Commands
 
         # Visualization
@@ -196,7 +196,7 @@ class Section:
         if capacity == 0: capacity = 1
 
         buf = OHTBuffer(capacity, initial_node=initial_node, terminal_node=terminal_node, rail_length=rail_length)
-        self.oht_buffers.insert(0, buf)  # Java: add(0, buffer)
+        self.oht_buffers.insert(0, buf)
 
     def merge_figures(self):
         """

@@ -1,6 +1,6 @@
 """
 Rail file read/write module
-Compatible with the tab-separated text format of the Java original
+Reads and writes the tab-separated text format of .rail files
 
 File parsing is handled by common/rail_format.py (the common parser);
 this module converts its result (RailData) into CLayer for visualization

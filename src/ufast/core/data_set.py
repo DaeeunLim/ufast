@@ -17,7 +17,7 @@ class Event:
     oht_id: str = field(compare=False, default=None)
     time_enter_section: float = field(compare=False, default=0.0)
     
-    # Counterpart of Java's clone
+    # Copy of this event
     def clone(self):
         return Event(
             time_scheduled=self.time_scheduled,
