@@ -8,6 +8,11 @@ original implementation.
 - The rail topology is immutable, so the CSR matrix structure is built once.
 - traffic_penalty changes arrive via the bridge → PathFinder.notify_penalty_changed
   hook; only the weights of edges entering the affected node are updated in place.
+- The search from a node gives the times and predecessors of all nodes, and they stay
+  valid until a weight changes: they are kept per origin node and used again. With static
+  routing (--routing off) no weight ever changes, so each origin is searched once in a run;
+  with dynamic routing the kept searches are dropped at every change of a weight. The
+  answers are those of a search made anew.
 - In runs where custom_cost_function is set, PathFinder does not use this
   engine (a per-edge Python callback cannot be expressed in the C path).
 """
@@ -21,6 +26,8 @@ from scipy.sparse.csgraph import dijkstra
 
 
 class FastCostEngine:
+
+    TREE_CACHE_BYTES = 256 * 1024 * 1024    # memory for the searches kept per origin node
 
     def __init__(self, pathfinder):
         self.pf = pathfinder
@@ -96,6 +103,15 @@ class FastCostEngine:
         self._dirty_all = True          # compute all weights once on first use
         self._dirty_nodes: set = set()
 
+        # Searches kept per origin node: index → (times, predecessors) of all nodes, valid
+        # for the weights now in the matrix (_sync drops them when it changes one). One
+        # entry takes 12 bytes per node; the number of entries is limited to TREE_CACHE_BYTES
+        # in all, the oldest going first. The limit counts the kept arrays: on a layout so
+        # large that entries are dropped, the process can grow by more than this.
+        self._trees: Dict[int, Tuple[np.ndarray, np.ndarray]] = {}
+        self.tree_limit = max(1, self.TREE_CACHE_BYTES // (12 * max(n_nodes, 1)))
+        self.searches = 0               # searches made (not answered from a kept one)
+
     # ── penalty synchronization ───────────────────────────────────────
     def mark_dirty(self, node_names) -> None:
         for name in node_names:
@@ -127,12 +143,19 @@ class FastCostEngine:
             weight, cap = self._penalty_params
             eff = np.where(raw <= 1.0, 1.0,
                            1.0 + weight * np.minimum(raw - 1.0, cap))
-            data[:] = self._move_time * eff[self._dst]
+            new = self._move_time * eff[self._dst]
+            if not np.array_equal(new, data):
+                self._trees.clear()
+            data[:] = new
             self._dirty_all = False
             self._dirty_nodes.clear()
             return
 
         if self._dirty_nodes:
+            # a node reported as changed: taken as changed, without comparing the weights.
+            # Dropped before the weights are written, so that a kept search never stands
+            # beside weights that were changed only in part.
+            self._trees.clear()
             for name in self._dirty_nodes:
                 v = self.idx.get(name)
                 if v is None:
@@ -156,9 +179,16 @@ class FastCostEngine:
             return {}
 
         self._sync()
-        times, predecessors = dijkstra(
-            self._csr, directed=True, indices=i, return_predecessors=True,
-        )
+        tree = self._trees.get(i)
+        if tree is None:
+            tree = dijkstra(
+                self._csr, directed=True, indices=i, return_predecessors=True,
+            )
+            self.searches += 1
+            if len(self._trees) >= self.tree_limit:
+                del self._trees[next(iter(self._trees))]      # the oldest
+            self._trees[i] = tree
+        times, predecessors = tree
 
         max_cost = self.pf.MAX_COST
         results: Dict[str, Tuple[float, float, List[str]]] = {}
