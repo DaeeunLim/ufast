@@ -340,6 +340,9 @@ def _is_run_result(path: str) -> bool:
 
 def main():
     args = sys.argv[1:]
+    if any(a in ('-h', '--help') for a in args):
+        print(__doc__.strip())
+        return
     if not args:
         from ufast.cosim.results import DEFAULT_RESULTS_DIR
         results_dir = DEFAULT_RESULTS_DIR

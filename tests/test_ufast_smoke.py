@@ -5,6 +5,7 @@ import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +98,19 @@ class StrategyHelperTests(unittest.TestCase):
         rm = RouteManager()
         result = invoke_node_routing_strategy(route, "A", "C", rm, None)
         self.assertEqual(normalize_node_path(result, rm), ["A", "B", "C"])
+
+
+class AnalyzeHelpTests(unittest.TestCase):
+    def test_help_prints_the_usage(self):
+        # the arguments of ufast-analyze are result files; -h and --help print the usage
+        from ufast.cosim import analyze
+
+        for flag in ("-h", "--help"):
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", ["ufast-analyze", flag]), \
+                    contextlib.redirect_stdout(out):
+                analyze.main()
+            self.assertIn("ufast-analyze <result.json>", out.getvalue())
 
 
 if __name__ == "__main__":
