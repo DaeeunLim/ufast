@@ -2,7 +2,7 @@
 
 ## Role
 
-A lightweight regression test suite (about 480 cases, about 200 seconds) that protects the core KPI
+A lightweight regression test suite (about 500 cases, about 200 seconds) that protects the core KPI
 calculations, the result-saving conventions, the input parsers and the behaviour of the queue
 (blocking) model. Instead of heavy simulations it is designed to run quickly with
 `SimpleNamespace` dummy objects and zero-day or very short (under an hour) runs.
@@ -36,8 +36,10 @@ Python 3.10·3.13 matrix.
 | `test_make_paper_figures.py` | `scripts/make_paper_figures.py` — the numbers of the fleet sweep (means, 95% confidence intervals, the PySCFabSim reference, the mean of the large fleets, differences and Welch tests) and of the validation (per lot class and simulator, differences in % and in percentage points); one seed and missing simulators; runs that differ in dataset, rule, length, window or another setting, results of an older version and duplicate seeds are refused; other files in the folders are left out; what is drawn: legend entries, the number at the smallest fleet (rounded, the one of the summary, placed where no curve, whisker, marker or line passes and inside the panel, tied to its point by a thin line when it is moved, and left out with a message that gives the number when there is no such place), the horizontal lines, the curves of both panels, the limits of bands and whiskers (also with fleets of one run), tick labels that would touch (the first and the last are kept), the difference labels of the validation above the highest whisker of their group, bars of one lot per run and values of zero; the command writes PDF, PNG and `figures_summary.json` (the drawing tests are skipped without matplotlib) |
 | `test_compare_baselines.py` | `scripts/compare_baselines.py` (no simulator is run) — the U-FAST command carries `--idle` and `--results-dir` and the result is read from the path the run prints; `--fills-source load` finds a result by its settings, those this script leaves at their defaults and the values of the vehicle spec included, and counts its lots from the end of its warm-up; the baselines get static warm-up + settling as their warm-up, from the cache and on a first run; `--summarize-only` tells results of other settings apart in the table and the legend (the warm-up too; equal descriptions are numbered; a legend that names settings is below the panels); file names keep runs of different fleets, rules and idle modes apart and the baseline cache names are the ones looked up; the former sweep mode and its options are gone |
 | `test_assign.py` | `AMHSExecutor._assign` leg concatenation — an empty leg that ends in the section next to the pickup section is joined to the loaded leg (both legs travelled, pickup at the empty leg's last section); case1 short run has no 0 s delivery between different nodes |
+| `test_section_split.py` | Section split of a node route in `AMHSExecutor` — every edge is timed in the section that contains it, also where sections share boundary nodes; a route starting on a boundary node starts in the next section; on `SMAT2022.rail` 200 random routes enter only the sections that hold their edges, in order, and their section times add up to the path time; a vehicle that arrives stays in the last section of its route |
 | `test_fromto.py` | `common/fromto_parser` — interpretation of the 3rd column as an hourly rate, fixed-interval event generation at `3600/rate`, cycling of rates over time periods; `run_fromto` 1-hour smoke run (case1, blocking engine, mode/engine/vehicle/blocking keys in the result JSON); identical result JSON for the same seed under `PYTHONHASHSEED` 0/1/2 |
 | `test_vehicle_spec.py` | `cosim/vehicle` — default file = SMAT2022 OHTV0, CSV↔JSON agreement, flag overrides and unit conversion (m/s→mm/s), partial user JSON, meta and kinematics conversion |
+| `test_kinematics.py` | `cosim/kinematics` — rest-to-rest travel time: triangular profile on a short link, trapezoidal on a long one; the edge times of a path add up to the path time and are never shorter than distance over the speed limit; agreement with a fine numeric speed profile; the single-edge interface (pure cruise at the limit, rest to rest equal to the path profile) |
 | `test_consistency.py` | `common/consistency` — FromTo equipment names ↔ `.rail` EQ list, dataset tool family ↔ rail destination consistency checks and `--strict` behaviour |
 
 ## Running
@@ -47,5 +49,5 @@ python -m pytest tests/ -q
 ```
 
 `test_ufast_smoke.py` uses the real `dataset/HVLM` + `dataset/SMAT2022.rail` data, so a broken
-dataset/.rail format is caught here first. The routing/AMHS logic itself is verified separately by
+dataset/.rail format is caught here first. The shortest-path engine is also checked separately by
 `scripts/verify_fast_route.py`.
