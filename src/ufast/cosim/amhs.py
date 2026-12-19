@@ -271,8 +271,8 @@ class AMHSExecutor:
     #                     Proportional to global TIP. Ignores the layout.
     #   'section_local' : U-FAST specific — c = 1 + α * section_inflight[sec].
     #                     Local and dynamic (occupancy at transition time).
-    #   'queue'         : capacity-constrained blocking model (headless port of the GUI
-    #                     logistics model). Traversal time is free-flow (c=1), but when
+    #   'queue'         : capacity-constrained blocking model (after the section buffers of the
+    #                     GUI logistics model). Traversal time is free-flow (c=1), but when
     #                     the section capacity (= ⌊section length / OHT footprint⌋) is
     #                     exceeded, entry is *blocked* and vehicles wait FIFO → they
     #                     enter in order as space frees up. Circular waits (deadlocks)

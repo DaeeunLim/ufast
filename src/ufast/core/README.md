@@ -4,7 +4,7 @@
 
 The lowest layer, holding only the **domain data model** shared by the logistics simulator (GUI mode). It provides the simulation entities (OHT, EQ, Section, OHTBuffer) and a global singleton store containing the event queue. It has no PyQt dependency, so it is reused as is on the headless execution path (`ufast/cosim/run_legacy.py`).
 
-The `Section`/`OHTBuffer` here form the basis of the GUI mode's **capacity-constrained queue-based logistics model** (finite-slot buffers, entry blocking, FIFO). The co-sim CLI (`ufast/cosim/amhs.py`) implements its own section queue model on the same idea (finite FIFO slots per section) with a periodic deadlock check, plus the delay-based alternatives.
+The `Section`/`OHTBuffer` here are the transport model of the GUI mode: vehicles move at a constant 1 m/s (`control/controllers.py`), and a section buffer has one slot per layout unit of rail length (a millimetre in the bundled layouts), so sections practically never fill. The co-sim CLI (`ufast/cosim/amhs.py`) has its own section queue model (finite FIFO slots per section, ⌊section length / vehicle footprint⌋) with a periodic deadlock check, plus the delay-based alternatives.
 
 > The CAD shape dataclasses (`CLine`, `CCircle`, `CText`, etc.) live in `src/ufast/drawing/geometry.py`; only simulation entities are kept in `core`.
 
