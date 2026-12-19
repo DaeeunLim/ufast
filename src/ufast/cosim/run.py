@@ -446,10 +446,10 @@ def _build_arg_parser():
                    default='queue',
                    help='congestion model. Default queue = capacity-'
                         'constrained blocking with FIFO section buffers and '
-                        'deadlock resolution (alpha unused). Delay-based '
+                        'a periodic deadlock check (alpha unused). Delay-based '
                         'alternatives: section_local (occupancy-scaled '
-                        'traversal times), global_tip (LogiFabSim '
-                        'reproduction), off (free-flow)')
+                        'traversal times), global_tip (fab-wide delay '
+                        'factor of LogiFabSim), off (free-flow)')
     g.add_argument('--alpha', type=float, default=0.05,
                    help='congestion factor alpha')
     add_deadlock_check_arg(g)

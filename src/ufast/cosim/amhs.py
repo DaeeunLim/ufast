@@ -277,8 +277,8 @@ class AMHSExecutor:
     #                     exceeded, entry is *blocked* and vehicles wait FIFO → they
     #                     enter in order as space frees up. Circular waits (deadlocks)
     #                     are detected by a periodic check (every
-    #                     deadlock_check_interval_s while a vehicle waits) and resolved
-    #                     by forced admission (counted as deadlock_forced). Congestion emerges as
+    #                     deadlock_check_interval_s while a vehicle waits); one vehicle of
+    #                     a circle is let in by forced admission (counted as deadlock_forced). Congestion emerges as
     #                     back-pressure queueing rather than as a delay. Slow for long
     #                     full-fab experiments because of the large event count.
     #                     Note: unlike the GUI model, IDLE OHTs are not counted as
@@ -958,13 +958,13 @@ class AMHSExecutor:
 
         In the 'queue' model, if the target section is full the OHT cannot enter and is
         put on the FIFO wait queue (keeping its previous section occupancy). force=True is
-        the forced admission used for deadlock resolution — it skips the capacity check.
+        the forced admission of a deadlock check — it skips the capacity check.
         """
         self._update_busy_time(t)
 
         # A circulating OHT that has been given a job turns into the first section of
         # the job's route here, so that it enters it through the capacity check below
-        # (or by force, when it is let through to resolve a deadlock).
+        # (or by force, when a deadlock check lets it through).
         if oht.deferred_job is not None and getattr(job, 'cruise', False):
             node = self.bridge.get_entry_node(job.section_path[next_idx])
             first = self._job_first_section(node, oht.deferred_job) if node else None
@@ -1265,7 +1265,7 @@ class AMHSExecutor:
         self.instance.add_event(DeadlockCheckEvent(now + interval, self))
 
     def check_deadlocks(self, t: float):
-        """Find wait-for cycles among blocked vehicles and resolve them by forced admission.
+        """Find wait-for cycles among blocked vehicles and let one vehicle of each in by forced admission.
 
         A blocked vehicle w (occupying P, waiting to enter T) can be blocked forever only
         when *all* occupants of T are blocked vehicles (a moving vehicle has an exit event
@@ -1337,7 +1337,7 @@ class AMHSExecutor:
         return None
 
     def _force_admit(self, name: str, t: float):
-        """Deadlock resolution — take vehicle name off the wait queue and admit it regardless of capacity."""
+        """Forced entry of a deadlock check — take vehicle name off the wait queue and admit it regardless of capacity."""
         target, since = self._blocked_since.pop(name, (None, t))
         if target is None:
             return

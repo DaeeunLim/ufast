@@ -4,7 +4,7 @@ ufast/cosim/run_fromto.py — logistics-only mode runner (`ufast-fromto`).
 Drives the AMHS layer from a rail layout (.rail) + FromTo demand table (.dat) alone,
 without production data. It uses the **same AMHSExecutor** as co-simulation mode
 (run.py), so the kinematic free-flow times, capacity-constrained blocking (queue) +
-deadlock resolution, delay variants, assignment/routing/idle strategies, custom
+deadlock check with forced entry, delay variants, assignment/routing/idle strategies, custom
 plugins, KPI JSON/CSV and Rerun replay are identical. The event queue is handled
 by HeapInstance (a lightweight shim) instead of UFastInstance.
 
@@ -264,7 +264,7 @@ def _build_arg_parser():
                    choices=('off', 'global_tip', 'section_local', 'queue'),
                    default='queue',
                    help='congestion model (queue = capacity-constrained '
-                        'blocking with deadlock resolution)')
+                        'blocking with a periodic deadlock check)')
     g.add_argument('--alpha', type=float, default=0.05,
                    help='congestion factor alpha (delay models)')
     add_deadlock_check_arg(g)

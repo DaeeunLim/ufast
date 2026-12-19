@@ -192,7 +192,7 @@ filtered by `machine`, of one machine; filtered by `section`, of one place on th
 | `amhs` | `assign` | A vehicle starts on the transport, in `section` | waited for a vehicle since the request |
 | `amhs` | `block` | `section`, which the vehicle wants to enter, is full; it waits in that section's queue, standing in `held_section` | |
 | `amhs` | `resume` | The wait is over | waited |
-| `amhs` | `force` | The vehicle is let into the full section to resolve a deadlock | waited |
+| `amhs` | `force` | The vehicle is let into the full section by a deadlock check | waited |
 | `amhs` | `deliver` | The lot is at its destination | from assignment to delivery |
 | `amhs` | `enter` | A vehicle enters `section`, or sets out in it after standing parked (only with `--event-log-sections`) | |
 | `amhs` | `park` | A vehicle without a transport stops and no longer takes up room in `section` (only with `--event-log-sections`) | |

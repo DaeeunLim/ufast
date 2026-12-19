@@ -15,7 +15,7 @@ processing started.
     block     `section` is full: the vehicle waits in its queue, standing in
               `held_section`
     resume    the wait is over (seconds: waited)
-    force     the vehicle is let into a full section to resolve a deadlock
+    force     the vehicle is let into a full section by a deadlock check
               (seconds: waited)
     deliver   the lot is at its destination (seconds: from assignment to delivery)
     enter     a vehicle enters a section, or sets out in it after standing parked
