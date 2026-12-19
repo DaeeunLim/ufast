@@ -151,9 +151,9 @@ that length if it is longer. Then
 initial state, which opens no interval); *e* is the time of the machine's next `process_start`
 rows, one per lot started. For each of these lots take its rows from its last `release` or
 `next_step` row on. Its ready time is the time of its `deliver` (or `static_deliver`) row, or
-of the `release` / `next_step` row if it has none; if the lot has a `machine_hold` row, use the
-rows before the `machine_hold` row for this, and add the time from the `machine_hold` row to
-the `deliver` row after it. [*a*, *b*] of the lot with the latest ready time (the first such
+of the `release` / `next_step` row if it has none; if a `deliver` row follows the lot's
+`machine_hold` row (the lot was moved to the machine), use the rows before the `machine_hold`
+row for this, and add the time from the `machine_hold` row to that `deliver` row. [*a*, *b*] of the lot with the latest ready time (the first such
 lot, if several are equal) is its last `request` and `deliver` pair among these rows; for a
 static warm-up transport, which has no `request` row, it is the `next_step` and
 `static_deliver` rows. For the run above this gives the 20,618
