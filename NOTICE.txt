@@ -31,7 +31,10 @@ distributed under the MIT License:
 
 The vehicle kinematics module (src/ufast/cosim/kinematics.py) reimplements
 the edge travel-time model published with LogiFabSim (S. Rank, V. Betker,
-IFAC-PapersOnLine, 2025). The SMT2020 datasets (dataset/HVLM, LVHM, LVLM)
+IFAC-PapersOnLine, 2025). The datasets dataset/HVLM and dataset/LVHM
 originate from the SMT2020 semiconductor manufacturing testbed (D. Kopp,
 M. Hassoun, A. Kalir, L. Moench, IEEE Transactions on Semiconductor
-Manufacturing, 2020).
+Manufacturing, 2020); dataset/LVLM is a shortened LVHM variant that comes
+with LogiFabSim. The SMAT2022 layout data (dataset/SMAT2022) are by K. Lee,
+S. Song, D. Chang, S. Park (Winter Simulation Conference, 2022), as
+distributed with LogiFabSim.

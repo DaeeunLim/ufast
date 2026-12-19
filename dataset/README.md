@@ -2,17 +2,17 @@
 
 ## Role
 
-Input data store for the simulation. On the production side there are three SMT2020-family fab
-datasets (HVLM/LVHM/LVLM); on the logistics side, the SMAT2022 AMHS layout CSVs and the `.rail` file
+Input data store for the simulation. On the production side there are three fab datasets in
+SMT2020 format (HVLM/LVHM/LVLM); on the logistics side, the SMAT2022 AMHS layout CSVs and the `.rail` file
 converted from them. The From-To demand table (`.dat`) used by the logistics-only runner
 (`ufast-fromto`), the default OHT vehicle specification and the conversion outputs are also kept here.
 
-## Production datasets (SMT2020 family)
+## Production datasets (SMT2020 format)
 
 | Folder | Characteristics |
 |---|---|
 | `HVLM/` | High-Volume/Low-Mix — few products, high volume. Default smoke-test and benchmark target (2 routes) |
-| `LVLM/` | Low-Volume/Low-Mix (4 routes) |
+| `LVLM/` | Low-Volume/Low-Mix — a shortened LVHM variant that comes with LogiFabSim, not an SMT2020 dataset: 4 of the 10 LVHM products, the first 30 to 190 steps of each route (4 routes) |
 | `LVHM/` | Low-Volume/High-Mix — the most complex product mix (10 routes) |
 
 Common file layout (tab-separated text):
@@ -71,10 +71,12 @@ folder as input.
 
 ## Provenance
 
-- SMT2020 datasets: D. Kopp, M. Hassoun, A. Kalir, L. Mönch, *SMT2020 — A Semiconductor
-  Manufacturing Testbed*, IEEE Trans. Semiconductor Manufacturing, 2020.
-- SMAT2022 layout (rail network, equipment coordinates, vehicle type): as distributed with
-  LogiFabSim (S. Rank, V. Betker, IFAC-PapersOnLine, 2025).
+- HVLM and LVHM: D. Kopp, M. Hassoun, A. Kalir, L. Mönch, *SMT2020 — A Semiconductor
+  Manufacturing Testbed*, IEEE Trans. Semiconductor Manufacturing, 2020. LVLM: a shortened LVHM
+  variant that comes with LogiFabSim.
+- SMAT2022 layout (rail network, equipment coordinates, vehicle type): K. Lee, S. Song, D. Chang,
+  S. Park, *A new AMHS testbed for semiconductor manufacturing*, Winter Simulation Conference,
+  2022; as distributed with LogiFabSim (S. Rank, V. Betker, IFAC-PapersOnLine, 2025).
 
 See [NOTICE.txt](../NOTICE.txt) for the attributions. `SMAT2022.rail` and
 `SMAT2022_family_node_map.csv` can be regenerated from the CSVs:

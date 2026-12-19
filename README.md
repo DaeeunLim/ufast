@@ -121,7 +121,7 @@ configured model before running experiments, follow
 
 ```
 pyproject.toml        package definition (src-layout)
-dataset/              SMT2020 production datasets (HVLM/LVHM/LVLM) + SMAT2022 rail layout + vehicle spec
+dataset/              production datasets in SMT2020 format (HVLM/LVHM/LVLM) + SMAT2022 rail layout + vehicle spec
 docs/                 user documentation (CLI guide, output files, verification guide, project structure)
 examples/             custom strategy plugin examples (templates for the five slots)
 strategies/           your own strategy files (.py/.pkl) — found by bare name
@@ -147,8 +147,8 @@ U-FAST builds on prior open research software, which we gratefully acknowledge:
 
 - **Production layer** (`src/ufast/production/`): derived from
   **PySCFabSim** — B. Kovács, P. Tassel, R. Ali, M. El-Kholany, M. Gebser,
-  G. Seidel, *"A customizable open-source simulator for semiconductor fab
-  scheduling research"*, ASMC 2022.
+  G. Seidel, *"A customizable simulator for artificial intelligence research
+  to schedule semiconductor fabs"*, ASMC 2022.
   U-FAST extensions: transport interception hooks, equipment/node mapping,
   machine reservation, equipment KPIs.
 - **Vehicle kinematics** (`src/ufast/cosim/kinematics.py`): reimplemented
@@ -157,11 +157,13 @@ U-FAST builds on prior open research software, which we gratefully acknowledge:
   Integrating Dynamic Transport Times in Production Planning"*,
   IFAC-PapersOnLine, 2025. The global-TIP congestion factor variant and the
   reference KPI tables used by `ufast-analyze` also follow this paper.
-- **Datasets**: SMT2020 semiconductor manufacturing testbed — D. Kopp,
-  M. Hassoun, A. Kalir, L. Mönch, *"SMT2020 — A Semiconductor Manufacturing
-  Testbed"*, IEEE Transactions on Semiconductor Manufacturing, 2020.
-  SMAT2022 fab layout (rail network and equipment coordinates) as distributed
-  with LogiFabSim.
+- **Datasets**: HVLM and LVHM from the SMT2020 semiconductor manufacturing
+  testbed — D. Kopp, M. Hassoun, A. Kalir, L. Mönch, *"SMT2020 — A Semiconductor
+  Manufacturing Testbed"*, IEEE Transactions on Semiconductor Manufacturing, 2020;
+  LVLM, a shortened LVHM variant that comes with LogiFabSim.
+  SMAT2022 fab layout (rail network and equipment coordinates) — K. Lee, S. Song,
+  D. Chang, S. Park, *"A new AMHS testbed for semiconductor manufacturing"*,
+  Winter Simulation Conference 2022 — as distributed with LogiFabSim.
 
 The section-based AMHS logistics layer, the co-simulation seam, and the policy
 plugin architecture are original contributions of U-FAST.
@@ -175,8 +177,8 @@ publication.
 U-FAST is released under the **MIT License** (see [LICENSE.txt](LICENSE.txt)).
 The production layer derives from
 [PySCFabSim](https://github.com/prosysscience/PySCFabSim-release), which is
-likewise MIT-licensed; its copyright notice, together with the LogiFabSim and
-SMT2020 attributions, is kept in [NOTICE.txt](NOTICE.txt).
+likewise MIT-licensed; its copyright notice, together with the LogiFabSim,
+SMT2020 and SMAT2022 attributions, is kept in [NOTICE.txt](NOTICE.txt).
 
 ## Contact
 
