@@ -15,7 +15,7 @@ repo/
 ├── pyproject.toml       # package definition (pip install -e .)
 ├── dataset/             # datasets in SMT2020 format + SMAT2022 rail layout + vehicle spec (about 31 MB)
 ├── docs/                # user documentation (this file, CLI guide, output file specification, verification guide)
-├── examples/            # 5 custom strategy plugin examples (templates for the five slots)
+├── examples/            # 6 custom strategy plugin examples (templates for the six slots)
 ├── strategies/          # your own strategy files (.py/.pkl), found by bare name (git-ignored)
 ├── scripts/             # experiment batches, baseline benchmark, heatmap figures, engine check, deadlock scenario
 ├── tests/               # pytest suite

@@ -31,7 +31,7 @@ feeds back into production KPIs and vice versa.
   `congestion`), idle-vehicle circulation on the outermost rails of the layout (default;
   `--idle off` parks idle vehicles instead), congestion-aware dynamic routing,
   destination machine selection, and **custom strategy plugins** loadable from
-  user `.py`/`.pkl` files (`--custom-assignment/-routing/-idle/-routing-cost/-dispatcher`;
+  user `.py`/`.pkl` files (`--custom-assignment/-routing/-idle/-routing-cost/-dispatcher/-machine-selection`;
   drop them in `strategies/`, templates in `examples/`).
 - **Experiment workflow** — warm-up policies for steady-state measurement,
   JSON + CSV results export, KPI report with literature reference comparison,
@@ -123,7 +123,7 @@ configured model before running experiments, follow
 pyproject.toml        package definition (src-layout)
 dataset/              production datasets in SMT2020 format (HVLM/LVHM/LVLM) + SMAT2022 rail layout + vehicle spec
 docs/                 user documentation (CLI guide, output files, verification guide, project structure)
-examples/             custom strategy plugin examples (templates for the five slots)
+examples/             custom strategy plugin examples (templates for the six slots)
 strategies/           your own strategy files (.py/.pkl) — found by bare name
 scripts/              experiment batches, baseline benchmark, heatmap figures, engine check, deadlock scenario
 tests/                pytest suite (incl. zero-day co-simulation smoke test)

@@ -98,11 +98,13 @@ META_KEY = {"oht": "num_oht", "congestion": "congestion_model", "strategy": "amh
 IN_METRES = ("oht-speed", "oht-accel", "oht-decel", "line-speed", "curve-speed")
 # options whose value is not one setting of a result (a file, or two numbers): no test
 NO_TEST = ("vehicle-spec", "load-time", "unload-time", "custom-routing", "custom-assignment",
-           "custom-idle", "custom-routing-cost", "custom-dispatcher")
+           "custom-idle", "custom-routing-cost", "custom-dispatcher",
+           "custom-machine-selection")
 NO_TEST_WHY = "its value is not one setting of a result; compare such runs with ufast-compare"
 # options whose value can be a path
 PATHS = ("dataset", "rail", "vehicle-spec", "custom-routing", "custom-assignment",
-         "custom-idle", "custom-routing-cost", "custom-dispatcher")
+         "custom-idle", "custom-routing-cost", "custom-dispatcher",
+         "custom-machine-selection")
 # settings of the meta block that an option changes besides its own: they do not keep
 # the runs of a comparison by that option apart
 FOLLOWS = {"static-warmup-days": ["measurement_start_days"],

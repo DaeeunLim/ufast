@@ -657,7 +657,8 @@ def test_options_whose_setting_has_another_name_or_unit(tmp_path, monkeypatch, c
     assert "[sweep] no tests of vehicle-spec:" in capsys.readouterr().out
     assert run_sweep.NO_TEST == (
         "vehicle-spec", "load-time", "unload-time", "custom-routing", "custom-assignment",
-        "custom-idle", "custom-routing-cost", "custom-dispatcher")
+        "custom-idle", "custom-routing-cost", "custom-dispatcher",
+        "custom-machine-selection")
     # ... while another option of the same sweep can be compared
     assert _sweep(monkeypatch, tmp_path / "both", "--grid", "load-time=10 25,5 6", "--grid",
                   "oht=5,10", "--seeds", "2", "--compare-by", "oht")[0] == 0

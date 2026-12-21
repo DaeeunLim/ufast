@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import operator
 import os
 import pickle
 import sys
@@ -98,6 +99,26 @@ _KIND_CONFIG = {
         # before these entry points (production/dispatching/dispatcher.py)
         "function_names": [],
     },
+    "machine_selection": {
+        "factory_names": [
+            "create_machine_selection_strategy",
+            "create_strategy",
+            "get_strategy",
+            "load_strategy",
+        ],
+        "attribute_names": [
+            "MACHINE_SELECTION_STRATEGY",
+            "machine_selection_strategy",
+            "strategy",
+        ],
+        "class_names": [
+            "MachineSelectionStrategy",
+            "Strategy",
+        ],
+        "function_names": [
+            "select_machine",
+        ],
+    },
     "routing_cost": {
         "factory_names": [
             "create_routing_cost_function",
@@ -149,7 +170,7 @@ def load_strategy(path: str, kind: str) -> Any:
       1) create_*_strategy(), create_strategy(), get_strategy(), load_strategy()
       2) a *_strategy or strategy variable
       3) a *Strategy class
-      4) a kind-specific function (get_route/select/plan_reposition, etc.)
+      4) a kind-specific function (get_route/select/plan_reposition/select_machine, etc.)
     """
     if kind not in _KIND_CONFIG:
         raise StrategyLoadError(f"Unsupported strategy kind: {kind}")
@@ -385,6 +406,60 @@ def invoke_idle_positioning_strategy(
         ((oht, current_node, route_manager, bridge), {}),
         ((oht,), {}),
     ])
+
+
+def invoke_machine_selection_strategy(
+    strategy: Any,
+    lot: Any,
+    candidates: list[Any],
+    current_node: Optional[str],
+    instance: Any,
+) -> Any:
+    """Invoke the machine selection strategy. The return value is one of the candidate
+    machines, its idx, or None (the built-in mode then chooses)."""
+    if strategy is None:
+        return None
+
+    func = getattr(strategy, "select_machine", None)
+    if not callable(func) and callable(strategy):
+        func = strategy
+    if not callable(func):
+        raise StrategyLoadError(
+            "A machine selection strategy must have a select_machine() method or be callable.")
+
+    return _call_variants(func, [
+        ((), {
+            "lot": lot,
+            "candidates": candidates,
+            "current_node": current_node,
+            "instance": instance,
+        }),
+        ((lot, candidates, current_node, instance), {}),
+        ((lot, candidates, current_node), {}),
+        ((lot, candidates), {}),
+    ])
+
+
+def normalize_machine_selection(selection: Any, candidates: list[Any]) -> Any:
+    """The candidate machine a strategy returned (given as the machine or as its idx);
+    None when it returned None. Anything else is an error of the strategy file."""
+    if selection is None:
+        return None
+    for machine in candidates:
+        if selection is machine:
+            return machine
+    if not isinstance(selection, bool):
+        try:
+            idx = operator.index(selection)     # an int, or an integer of numpy
+        except TypeError:
+            idx = None
+        if idx is not None:
+            for machine in candidates:
+                if machine.idx == idx:
+                    return machine
+    raise StrategyLoadError(
+        "A machine selection strategy must return one of the candidate machines, "
+        f"its idx, or None; it returned {selection!r}.")
 
 
 def normalize_oht_selection(selection: Any, oht_dict: dict[str, Any]) -> Optional[str]:

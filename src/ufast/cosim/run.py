@@ -94,6 +94,32 @@ def _production_rule(dispatcher: str, custom_dispatcher_path: str = ''):
     return dispatcher, dispatcher_map[dispatcher], ''
 
 
+def _machine_selection_strategy(path: str = ''):
+    """(strategy object or None, file name or '') of --custom-machine-selection.
+
+    A file that cannot be loaded, or that holds no rule, stops the run: no silent
+    fall-back to --machine-selection.
+    """
+    if not path:
+        return None, ''
+    from ufast.common.strategy_loader import load_strategy, StrategyLoadError
+    try:
+        rule = load_strategy(path, 'machine_selection')
+        if not (callable(getattr(rule, 'select_machine', None)) or callable(rule)):
+            raise StrategyLoadError(
+                f"{path}: a machine selection file defines select_machine(lot, candidates, "
+                "current_node, instance), or a factory, a variable or a class that gives "
+                "an object with such a method")
+        return rule, os.path.basename(path)
+    except StrategyLoadError as e:
+        e.option = '--custom-machine-selection'
+        raise
+    except Exception as e:      # syntax or import error in the file, broken pickle, ...
+        err = StrategyLoadError(f"{path}: {type(e).__name__}: {e}")
+        err.option = '--custom-machine-selection'
+        raise err from e
+
+
 def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               num_oht: int = 200, dispatcher: str = 'fifo', seed: int = 0,
               vehicle_spec: VehicleSpec = None, congestion_alpha: float = 0.05,
@@ -117,7 +143,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
               event_log_window=None,
               event_log_sections: bool = False,
               deadlock_check_interval_s: Optional[float] = None,
-              results_dir: Optional[str] = None):
+              results_dir: Optional[str] = None,
+              custom_machine_selection_path: str = ''):
     """The results go to <results_dir>/<run_id>/; results_dir = None is results/ of the
     repository (ufast.cosim.results.DEFAULT_RESULTS_DIR).
     event_log writes <result>_events.csv (see ufast.cosim.event_log);
@@ -137,6 +164,8 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
         event_log_window = (start_day * 86400.0, end_day * 86400.0)
     # a rule file that cannot be loaded stops the run: no silent fall-back to --dispatcher
     dispatcher, disp, custom_dispatcher = _production_rule(dispatcher, custom_dispatcher_path)
+    machine_strategy, custom_machine_selection = _machine_selection_strategy(
+        custom_machine_selection_path)
     Randomizer().random.seed(seed)
     run_to = 3600 * 24 * days
     warmup_policy = WarmupPolicy(static_warmup_days, amhs_settling_days)
@@ -282,13 +311,18 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
                                  machine_selection=machine_selection,
                                  warmup_policy=warmup_policy,
                                  relocate_move=relocate_move,
-                                 load_factor=load_factor)
+                                 load_factor=load_factor,
+                                 machine_selection_strategy=machine_strategy)
         # Schedule the first idle reposition tick (no-op unless idle_positioning='on').
         amhs.schedule_first_reposition(0.0)
         amhs.schedule_circulation_start(warmup_policy.static_warmup_s)
         if custom_dispatcher:
             custom_used['dispatching'] = custom_dispatcher
             print(f"[U-FAST] custom dispatching: {custom_dispatcher} (used instead of --dispatcher)")
+        if custom_machine_selection:
+            custom_used['machine_selection'] = custom_machine_selection
+            print(f"[U-FAST] custom machine selection: {custom_machine_selection} "
+                  f"(--machine-selection {machine_selection} chooses when it returns None)")
         print(f"[U-FAST] production: machines {len(instance.machines)} / lots {len(instance.dispatchable_lots)}")
 
         # ── Integrated loop ──
@@ -309,6 +343,10 @@ def run_ufast(dataset_dir: str, rail_file: str, days: int = 1,
             amhs.event_log.close()
     instance.finalize()
     elapsed = time.time() - t0
+    if custom_machine_selection:
+        print(f"[U-FAST] custom machine selection: {instance.custom_machine_selected} "
+              f"destinations chosen by {custom_machine_selection}, "
+              f"{instance.custom_machine_fallback} by --machine-selection {machine_selection}")
 
     # ── Save results + print analysis ──
     from ufast.cosim.results import (collect_results, save_results, auto_result_path,
@@ -484,6 +522,9 @@ def _build_arg_parser():
     g.add_argument('--custom-dispatcher', metavar='PATH', default='',
                    help='custom production lot-dispatch rule file (used instead '
                         'of --dispatcher)')
+    g.add_argument('--custom-machine-selection', metavar='PATH', default='',
+                   help='custom rule file for the machine a lot is transported to '
+                        '(--machine-selection chooses when the rule returns None)')
 
     add_vehicle_args(p)
 
@@ -510,7 +551,7 @@ def main():
     except ConsistencyError as e:
         sys.exit(f"[U-FAST] ❌ --strict: {e}")
     except StrategyLoadError as e:
-        sys.exit(f"[U-FAST] ❌ --custom-dispatcher: {e}")
+        sys.exit(f"[U-FAST] ❌ {getattr(e, 'option', '--custom-dispatcher')}: {e}")
 
 
 def _run_cli(a):
@@ -526,6 +567,7 @@ def _run_cli(a):
               custom_idle_path=a.custom_idle,
               custom_routing_cost_path=a.custom_routing_cost,
               custom_dispatcher_path=a.custom_dispatcher,
+              custom_machine_selection_path=a.custom_machine_selection,
               load_factor=a.load_factor,
               deadlock_check_interval_s=a.deadlock_check_interval,
               machine_selection=a.machine_selection,

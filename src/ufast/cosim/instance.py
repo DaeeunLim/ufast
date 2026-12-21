@@ -29,7 +29,8 @@ class UFastInstance(FileInstance):
 
     def __init__(self, files, run_to, lot_for_machine, plugins, route_manager, amhs,
                  machine_equipment=None, machine_selection='exact',
-                 warmup_policy=None, relocate_move=False, load_factor=1.0):
+                 warmup_policy=None, relocate_move=False, load_factor=1.0,
+                 machine_selection_strategy=None):
         # FileInstance.__init__ calls next_step(), which can call
         # _lot_ready_for_step().  Prepare the AMHS seam before super().
         self.rm = route_manager
@@ -56,6 +57,11 @@ class UFastInstance(FileInstance):
         # Machine selection mode: 'exact' = exact route (Dijkstra) per candidate, 'nearest' =
         # rough Euclidean distance only (for destination choice, skips Dijkstra → perf #3).
         self.machine_selection = machine_selection
+        # User strategy (--custom-machine-selection): asked first for every lot; when it
+        # returns None the mode above chooses. None = no user strategy.
+        self.machine_selection_strategy = machine_selection_strategy
+        self.custom_machine_selected = 0
+        self.custom_machine_fallback = 0
         # Relocation move: a lot is transported to the machine chosen as its
         # destination, but production dispatching lets any machine of the family
         # process it. When relocate_move is on and the dispatched machine sits at a
@@ -136,6 +142,11 @@ class UFastInstance(FileInstance):
         self._transport_estimate_cache[key] = estimate
         return estimate
 
+    def transport_time(self, from_node, to_node):
+        """Free-flow driving time [s] of the route between two rail nodes (0 for the same
+        node or when there is no route). For user strategy files."""
+        return self._transport_estimate(from_node, to_node)
+
     def _rough_transport_estimate(self, from_node, to_node):
         if not from_node or not to_node or from_node == to_node:
             return 0.0
@@ -167,6 +178,24 @@ class UFastInstance(FileInstance):
         candidates = self._candidate_machines(lot)
         if not candidates:
             return None
+
+        if self.machine_selection_strategy is not None:
+            from ufast.common.strategy_loader import (
+                StrategyLoadError, invoke_machine_selection_strategy,
+                normalize_machine_selection)
+            try:
+                chosen = normalize_machine_selection(
+                    invoke_machine_selection_strategy(
+                        self.machine_selection_strategy, lot, list(candidates),
+                        current_node, self),
+                    candidates)
+            except StrategyLoadError as e:
+                e.option = '--custom-machine-selection'
+                raise
+            if chosen is not None:
+                self.custom_machine_selected += 1
+                return chosen
+            self.custom_machine_fallback += 1
 
         # Single-pass precomputation: setup penalty, rough (Euclidean) distance and
         # availability time are computed once per machine. The key functions build the
